@@ -1,0 +1,25 @@
+# Service systemd : démarre Multivers au boot et le relance en cas de plantage.
+# Installation : sudo cp deploy/multivers.service /etc/systemd/system/ && sudo systemctl enable --now multivers
+[Unit]
+Description=Multivers (serveur API + application web)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=multivers
+Group=multivers
+WorkingDirectory=/opt/multivers
+EnvironmentFile=/opt/multivers/.env
+ExecStart=/usr/bin/node /opt/multivers/node_modules/tsx/dist/cli.mjs server/index.ts
+Restart=always
+RestartSec=5
+# Durcissement : le service ne peut écrire que dans son dossier de données.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/multivers
+
+[Install]
+WantedBy=multi-user.target

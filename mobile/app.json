@@ -1,0 +1,44 @@
+{
+  "expo": {
+    "name": "Multivers",
+    "slug": "multivers",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "ios": {
+      "supportsTablet": true
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#E6F4FE",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "./assets/favicon.png",
+      "output": "single",
+      "bundler": "metro",
+      "name": "Multivers",
+      "shortName": "Multivers",
+      "themeColor": "#0f0d0a",
+      "backgroundColor": "#0f0d0a",
+      "display": "standalone",
+      "lang": "fr"
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Multivers utilise tes photos pour les avatars et les publications."
+        }
+      ]
+    ],
+    "scheme": "multivers",
+    "backgroundColor": "#0f0d0a"
+  }
+}

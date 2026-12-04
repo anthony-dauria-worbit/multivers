@@ -1,0 +1,23 @@
+# Caddy : HTTPS automatique (certificat Let's Encrypt) devant Multivers.
+# Remplace multivers.example.com par ton domaine, puis :
+#   sudo cp deploy/Caddyfile /etc/caddy/Caddyfile && sudo systemctl reload caddy
+multivers.example.com {
+	encode zstd gzip
+	# Les images en base64 peuvent peser plusieurs Mo
+	request_body {
+		max_size 15MB
+	}
+	reverse_proxy 127.0.0.1:3001 {
+		# Les générations IA peuvent être longues
+		transport http {
+			read_timeout 10m
+			write_timeout 10m
+		}
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+}
