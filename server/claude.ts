@@ -32,9 +32,13 @@ export async function generateClaude<T>(system: string, task: string, schema: z.
       // Le prompt système (univers + personnages) est stable : on le met en cache.
       system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
       messages: [{ role: "user", content: task }],
-    });
+    },
+    // Sans limite, un appel bloqué pouvait attendre 10 min (× 3 tentatives) en occupant la file.
+    { timeout: Number(process.env.CLAUDE_TIMEOUT_MS) || 90_000, maxRetries: 1 });
   } catch (error) {
-    if (error instanceof Anthropic.CredentialsError) {
+    if (error instanceof Anthropic.APIConnectionTimeoutError) {
+      throw new GenerationError("L'IA met trop de temps à répondre. Réessaie dans un instant.", 504);
+    } else if (error instanceof Anthropic.CredentialsError) {
       throw new GenerationError("Aucune clé API Anthropic : ajoute ANTHROPIC_API_KEY dans le fichier .env puis relance le serveur.", 401);
     } else if (error instanceof Anthropic.AuthenticationError) {
       throw new GenerationError("Clé API Anthropic invalide ou absente (ANTHROPIC_API_KEY).", 401);

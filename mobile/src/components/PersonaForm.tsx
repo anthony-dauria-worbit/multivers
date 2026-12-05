@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
-import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { useEffect, useRef, useState } from "react";
+import { AppState, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import type { PersonaField } from "../../../shared/types";
 import { api } from "../lib/api";
 import { confirm } from "../lib/format";
@@ -37,7 +38,7 @@ function Section({ title, hint, children }: { title: string; hint?: string; chil
 function Magic({ onPress, busy }: { onPress?: () => void; busy?: boolean }) {
   if (!onPress) return null;
   return (
-    <Pressable onPress={onPress} disabled={busy} hitSlop={8} style={s.magic} accessibilityLabel="Générer avec l'IA">
+    <Pressable onPress={onPress} hitSlop={8} style={s.magic} accessibilityLabel={busy ? "Annuler la génération" : "Générer avec l'IA"}>
       {busy ? <TypingDots color={colors.accent} /> : <Icon name="wand" size={15} color={colors.accent} />}
     </Pressable>
   );
@@ -108,6 +109,15 @@ function UniverseField({
   return <Input label={field.label} required={field.required} error={error} value={value} onChangeText={onChange} placeholder={field.placeholder} onMagic={onMagic} busy={busy} />;
 }
 
+// Brouillon enregistré sur l'appareil (par compte, univers et persona) : rien n'est perdu si l'app
+// est fermée, rechargée ou mise en veille avant l'enregistrement.
+const draftKey = (accountId: string | undefined, universeId: string, personaId?: string) => `multivers.personaDraft.${accountId ?? "?"}.${universeId}.${personaId ?? "new"}`;
+interface SavedDraft {
+  d: Draft;
+  extra: Record<string, string>;
+  savedAt: number;
+}
+
 // Création / modification d'une persona : identité, description détaillée et champs propres à l'univers.
 export function PersonaForm({ personaId, onDone, onCancel }: { personaId?: string; onDone: (id: string) => void; onCancel?: () => void }) {
   const profiles = useStore((s) => s.profiles);
@@ -136,6 +146,57 @@ export function PersonaForm({ personaId, onDone, onCancel }: { personaId?: strin
   const [tried, setTried] = useState(false);
   const [saving, setSaving] = useState(false);
 
+  // ---------- Brouillon automatique ----------
+  const accountId = useStore((s) => s.account?.id);
+  const key = draftKey(accountId, universeId, personaId);
+  const [draftReady, setDraftReady] = useState(false); // brouillon lu (on n'écrit pas avant)
+  const [restored, setRestored] = useState<number | null>(null); // date du brouillon restauré
+  useEffect(() => {
+    let alive = true;
+    AsyncStorage.getItem(key)
+      .then((raw) => {
+        if (!alive || !raw) return;
+        const saved = JSON.parse(raw) as SavedDraft;
+        setD((x) => ({ ...x, ...saved.d }));
+        setExtra((x) => ({ ...x, ...saved.extra }));
+        setRestored(saved.savedAt);
+      })
+      .catch(() => {})
+      .finally(() => alive && setDraftReady(true));
+    return () => {
+      alive = false;
+    };
+  }, [key]);
+  const pristine = useRef(true); // pas d'écriture tant que rien n'a changé depuis l'ouverture
+  useEffect(() => {
+    if (!draftReady) return;
+    if (pristine.current) {
+      pristine.current = false;
+      return;
+    }
+    const t = setTimeout(() => {
+      void AsyncStorage.setItem(key, JSON.stringify({ d, extra, savedAt: Date.now() } satisfies SavedDraft)).catch(() => {});
+    }, 400);
+    return () => clearTimeout(t);
+  }, [d, extra, draftReady, key]);
+  const discardDraft = async () => {
+    if (!(await confirm("Effacer ce brouillon et repartir de zéro ?"))) return;
+    await AsyncStorage.removeItem(key).catch(() => {});
+    pristine.current = true;
+    setRestored(null);
+    setD({
+      name: existing?.name ?? "",
+      avatar: existing?.avatar ?? EMOJIS[0],
+      color: existing?.color ?? PROFILE_COLORS[0],
+      description: existing?.description ?? "",
+      age: existing?.age ?? "",
+      appearance: existing?.appearance ?? "",
+      personality: existing?.personality ?? "",
+      backstory: existing?.backstory ?? "",
+    });
+    setExtra({});
+  };
+
   // Persona différente de celle en cours : on charge ses champs d'univers depuis le serveur.
   useEffect(() => {
     if (!personaId || personaId === current) return;
@@ -148,10 +209,37 @@ export function PersonaForm({ personaId, onDone, onCancel }: { personaId?: strin
   const set = (k: keyof Draft) => (v: string) => setD((x) => ({ ...x, [k]: v }));
 
   // ✨ Génération : "all" = tous les champs vides ; sinon un seul champ (« base:appearance », « extra:house »).
+  // Une génération ne doit jamais figer le formulaire : un nouvel appui l'annule, l'enregistrement
+  // aussi, et une réponse arrivée après annulation est ignorée.
   const [generating, setGenerating] = useState<string | null>(null);
+  const genId = useRef(0);
+  const genStartedAt = useRef(0);
+  const cancelGeneration = () => {
+    genId.current++;
+    genStartedAt.current = 0;
+    setGenerating(null);
+  };
+  // Retour dans l'app (iPhone : requête suspendue pendant la veille) : génération trop ancienne annulée.
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (st) => {
+      if (st === "active" && genStartedAt.current && Date.now() - genStartedAt.current > 45_000) {
+        genId.current++;
+        genStartedAt.current = 0;
+        setGenerating(null);
+        showToast("La génération a été interrompue pendant la mise en veille. Touche ✨ pour réessayer.", "info");
+      }
+    });
+    return () => sub.remove();
+  }, [showToast]);
   const magic = async (target: "all" | string) => {
-    if (generating) return;
+    if (generating) {
+      haptic.tap();
+      cancelGeneration();
+      if (generating === target) return showToast("Génération annulée", "info");
+    }
     haptic.medium();
+    const id = ++genId.current;
+    genStartedAt.current = Date.now();
     setGenerating(target);
     try {
       const { name, age, description, appearance, personality, backstory } = d;
@@ -161,17 +249,20 @@ export function PersonaForm({ personaId, onDone, onCancel }: { personaId?: strin
         extra,
         targets: target === "all" ? [] : [target],
       });
+      if (id !== genId.current) return; // annulée entre-temps
       setD((x) => ({ ...x, ...(r.fields as Partial<Draft>) }));
       setExtra(r.extra);
       haptic.success();
     } catch (e) {
-      showToast((e as Error).message);
+      if (id === genId.current) showToast((e as Error).message);
     } finally {
-      setGenerating(null);
+      if (id === genId.current) {
+        genStartedAt.current = 0;
+        setGenerating(null);
+      }
     }
   };
   const busy = (t: string) => generating === "all" || generating === t;
-  const m = (t: string) => () => magic(t);
   const emptyCount =
     (["name", "age", "description", "appearance", "personality", "backstory"] as const).filter((k) => !d[k].trim()).length +
     fields.filter((f) => !extra[f.id]?.trim()).length;
@@ -186,6 +277,8 @@ export function PersonaForm({ personaId, onDone, onCancel }: { personaId?: strin
   const err = (k: string) => tried && missing[k];
 
   const save = async () => {
+    if (saving) return;
+    if (generating) cancelGeneration();
     setTried(true);
     if (invalid) {
       haptic.medium();
@@ -197,6 +290,7 @@ export function PersonaForm({ personaId, onDone, onCancel }: { personaId?: strin
       // Champs propres à l'univers ; le statut sert aussi de rôle dans l'univers.
       const status = extra.status?.trim();
       await api.settings(id, universeId, { persona: { extra, ...(status ? { role: status } : {}) } });
+      await AsyncStorage.removeItem(key).catch(() => {});
       await loadProfiles();
       haptic.success();
       if (!personaId) await selectProfile(id);
@@ -224,12 +318,23 @@ export function PersonaForm({ personaId, onDone, onCancel }: { personaId?: strin
 
   return (
     <FadeIn style={s.form}>
-      <Pressable onPress={() => magic("all")} disabled={!!generating || emptyCount === 0} style={[s.magicAll, (!!generating || emptyCount === 0) && { opacity: 0.6 }]}>
+      {restored && (
+        <View style={s.draft}>
+          <Icon name="quill" size={16} color={colors.accent} />
+          <Text style={[ui.muted, { flex: 1 }]}>Brouillon retrouvé : tu reprends là où tu t’étais arrêté·e.</Text>
+          <Pressable onPress={discardDraft} hitSlop={8}>
+            <Text style={{ color: colors.danger, fontWeight: "600", fontSize: 13 }}>Effacer</Text>
+          </Pressable>
+        </View>
+      )}
+      <Pressable onPress={() => magic("all")} disabled={!generating && emptyCount === 0} style={[s.magicAll, !generating && emptyCount === 0 && { opacity: 0.6 }]}>
         {generating === "all" ? <TypingDots color={colors.onAccent} /> : <Icon name="wand" size={18} color={colors.onAccent} />}
         <View style={{ flex: 1 }}>
           <Text style={s.magicAllTitle}>{generating === "all" ? "L’IA imagine ton personnage…" : emptyCount === 0 ? "Tout est rempli" : "Compléter avec l’IA"}</Text>
           <Text style={s.magicAllHint}>
-            {emptyCount === 0
+            {generating === "all"
+              ? "Touche à nouveau pour annuler."
+              : emptyCount === 0
               ? "Utilise les ✨ à côté d’un champ pour en proposer une autre version."
               : `Remplit les ${emptyCount} champ${emptyCount > 1 ? "s" : ""} vide${emptyCount > 1 ? "s" : ""} en respectant ce que tu as déjà écrit.`}
           </Text>
@@ -249,14 +354,14 @@ export function PersonaForm({ personaId, onDone, onCancel }: { personaId?: strin
             <Pressable key={c} onPress={() => set("color")(c)} style={[s.color, { backgroundColor: c }, d.color === c && s.colorOn]} />
           ))}
         </View>
-        <Input label="Nom" required error={err("name")} value={d.name} onChangeText={set("name")} placeholder="Ex. : Léa Moreau" onMagic={m("base:name")} busy={busy("base:name")} />
-        <Input label="Âge" value={d.age} onChangeText={set("age")} placeholder="Ex. : 16 ans" onMagic={m("base:age")} busy={busy("base:age")} />
+        <Input label="Nom" required error={err("name")} value={d.name} onChangeText={set("name")} placeholder="Ex. : Léa Moreau" onMagic={() => magic("base:name")} busy={busy("base:name")} />
+        <Input label="Âge" value={d.age} onChangeText={set("age")} placeholder="Ex. : 16 ans" onMagic={() => magic("base:age")} busy={busy("base:age")} />
         <Input
           label="En une phrase"
           value={d.description}
           onChangeText={set("description")}
           placeholder="Ex. : Nouvelle élève discrète au regard malicieux."
-          onMagic={m("base:description")}
+          onMagic={() => magic("base:description")}
           busy={busy("base:description")}
         />
       </Section>
@@ -269,7 +374,7 @@ export function PersonaForm({ personaId, onDone, onCancel }: { personaId?: strin
           multiline
           value={d.appearance}
           onChangeText={set("appearance")}
-          onMagic={m("base:appearance")}
+          onMagic={() => magic("base:appearance")}
           busy={busy("base:appearance")}
           placeholder="Ex. : grande, cheveux roux en bataille, taches de rousseur, toujours une écharpe trop longue."
         />
@@ -280,7 +385,7 @@ export function PersonaForm({ personaId, onDone, onCancel }: { personaId?: strin
           multiline
           value={d.personality}
           onChangeText={set("personality")}
-          onMagic={m("base:personality")}
+          onMagic={() => magic("base:personality")}
           busy={busy("base:personality")}
           placeholder="Ex. : curieuse, têtue, répartie facile, déteste l'injustice, un peu rebelle."
         />
@@ -291,7 +396,7 @@ export function PersonaForm({ personaId, onDone, onCancel }: { personaId?: strin
           multiline
           value={d.backstory}
           onChangeText={set("backstory")}
-          onMagic={m("base:backstory")}
+          onMagic={() => magic("base:backstory")}
           busy={busy("base:backstory")}
           placeholder="Ex. : élevée par sa grand-mère à Lyon, transférée de Beauxbâtons après un incident qu'elle préfère taire…"
           style={{ minHeight: 120 }}
@@ -307,17 +412,17 @@ export function PersonaForm({ personaId, onDone, onCancel }: { personaId?: strin
               value={extra[f.id] ?? ""}
               error={err(f.id)}
               onChange={(v) => setExtra((x) => ({ ...x, [f.id]: v }))}
-              onMagic={m(`extra:${f.id}`)}
+              onMagic={() => magic(`extra:${f.id}`)}
               busy={busy(`extra:${f.id}`)}
             />
           ))}
         </Section>
       )}
 
-      <Button label={saving ? "Enregistrement…" : personaId ? "Enregistrer" : "Créer la persona"} disabled={saving || !!generating} onPress={save} />
+      <Button label={saving ? "Enregistrement…" : personaId ? "Enregistrer" : "Créer la persona"} disabled={saving} onPress={save} />
       {onCancel && <Button variant="ghost" label="Annuler" onPress={onCancel} />}
       {personaId && <Button variant="danger" label="Supprimer cette persona" onPress={remove} />}
-      <Text style={[ui.muted, { textAlign: "center", fontSize: 12 }]}>* champs obligatoires</Text>
+      <Text style={[ui.muted, { textAlign: "center", fontSize: 12 }]}>* champs obligatoires · brouillon enregistré automatiquement sur cet appareil</Text>
     </FadeIn>
   );
 }
@@ -329,6 +434,7 @@ export function isPersonaIncomplete(p: { appearance?: string; personality?: stri
 
 const s = StyleSheet.create({
   form: { width: "100%", maxWidth: 440, gap: 18 },
+  draft: { flexDirection: "row", alignItems: "center", gap: 10, padding: 12, borderRadius: 14, backgroundColor: "#2a2216", borderWidth: 1, borderColor: "#4a3a1e" },
   labelRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
   magic: { minWidth: 30, height: 26, paddingHorizontal: 8, borderRadius: 13, alignItems: "center", justifyContent: "center", backgroundColor: "#2a2216", borderWidth: 1, borderColor: "#4a3a1e" },
   magicAll: { flexDirection: "row", alignItems: "center", gap: 12, padding: 14, borderRadius: 18, backgroundColor: colors.accent },

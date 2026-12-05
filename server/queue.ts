@@ -1,6 +1,7 @@
 // File d'attente des appels à l'IA.
 // Un modèle local (Ollama) ne traite qu'une requête à la fois : on sérialise, et les tâches
 // visibles par l'utilisateur passent avant les tâches de fond (mémoire, résumés).
+import { GenerationError } from "./errors";
 import { provider } from "./llm";
 
 type Priority = "high" | "low";
@@ -13,6 +14,17 @@ interface Job {
 }
 
 const CONCURRENCY = provider === "ollama" ? 1 : 4;
+// Durée maximale d'une tâche : au-delà, elle est abandonnée et sa place libérée, pour qu'une
+// génération bloquée n'immobilise jamais toute la file (et donc toute l'application).
+const JOB_TIMEOUT = Number(process.env.QUEUE_JOB_TIMEOUT_MS) || (provider === "ollama" ? 10 * 60_000 : 150_000);
+
+function withTimeout<T>(p: Promise<T>): Promise<T> {
+  let timer: NodeJS.Timeout;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new GenerationError("La génération a pris trop de temps et a été annulée. Réessaie.", 504)), JOB_TIMEOUT);
+  });
+  return Promise.race([p, timeout]).finally(() => clearTimeout(timer));
+}
 const queue: Job[] = [];
 const queuedKeys = new Map<string, Promise<unknown>>();
 let running = 0;
@@ -23,8 +35,7 @@ function pump() {
     const job = queue.splice(i >= 0 ? i : 0, 1)[0];
     if (job.key) queuedKeys.delete(job.key);
     running++;
-    job
-      .run()
+    withTimeout(job.run())
       .then(job.resolve, job.reject)
       .finally(() => {
         running--;

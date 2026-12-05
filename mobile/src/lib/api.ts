@@ -42,14 +42,23 @@ export function onTokensChange(fn: (t: AuthTokens | null) => void) {
   onTokens = fn;
 }
 
+const REQUEST_TIMEOUT_MS = 170_000;
+
 async function rawFetch(method: string, path: string, body?: unknown, withAuth = true): Promise<Response> {
   const headers: Record<string, string> = {};
   if (body !== undefined) headers["Content-Type"] = "application/json";
   if (withAuth && tokens) headers.Authorization = `Bearer ${tokens.accessToken}`;
+  // Délai maximal : une requête jamais aboutie (réseau coupé, téléphone en veille) ne doit pas
+  // bloquer l'interface indéfiniment. Le serveur abandonne lui-même une génération après 150 s.
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
-    return await fetch(`${API_BASE}/api${path}`, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined });
+    return await fetch(`${API_BASE}/api${path}`, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined, signal: controller.signal });
   } catch {
-    throw new ApiError("Serveur injoignable. Vérifie que le Mac est allumé et que le serveur tourne.");
+    if (controller.signal.aborted) throw new ApiError("Le serveur met trop de temps à répondre. Réessaie.");
+    throw new ApiError("Serveur injoignable. Vérifie ta connexion internet.");
+  } finally {
+    clearTimeout(timer);
   }
 }
 
