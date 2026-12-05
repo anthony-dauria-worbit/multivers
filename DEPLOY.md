@@ -307,3 +307,26 @@ Le script réinstalle les dépendances, reconstruit l'app web et redémarre le s
 - **Stockage en fichiers JSON** : parfait pour un usage personnel ou quelques dizaines d'utilisateurs. Au-delà, il faudra passer à une base de données (PostgreSQL).
 - **Une seule instance** : ne lance pas deux copies du service sur les mêmes données.
 - **Inscriptions** : protégées par `SIGNUP_CODE` s'il est défini. Fixe quand même une limite de dépense chez Anthropic.
+
+## Variante : interface sur GitHub Pages, serveur sur le VPS
+
+GitHub Pages n'héberge que des fichiers statiques : il sert **l'interface**. Le **serveur** (comptes, IA, données, e-mails) reste sur ton VPS, installé comme ci-dessus et joignable en HTTPS (ex. `https://api.mondomaine.fr`).
+
+```
+Téléphone ──▶ https://compte.github.io/multivers/   (interface, GitHub Pages)
+     └──────▶ https://api.mondomaine.fr             (serveur Multivers sur le VPS)
+```
+
+1. **Serveur** : suis les étapes 1 à 10 ci-dessus. Dans `.env`, autorise l'interface GitHub Pages :
+   ```ini
+   ALLOWED_ORIGINS=https://compte.github.io
+   ```
+   puis `sudo systemctl restart multivers`.
+2. **Dépôt GitHub** : pousse le projet sur GitHub. Pour Pages, le dépôt doit être public avec un compte gratuit ; un dépôt privé demande un abonnement payant.
+3. **Réglages du dépôt** :
+   - **Settings → Pages → Source** : « GitHub Actions » ;
+   - **Settings → Secrets and variables → Actions → Variables** : crée `API_URL` = `https://api.mondomaine.fr`.
+4. **Publication** : chaque modification de `main` déclenche `.github/workflows/deploy-pages.yml`, qui construit et publie l'app. Tu peux aussi la lancer à la main via **Actions → Déployer sur GitHub Pages → Run workflow**.
+5. Ouvre `https://compte.github.io/multivers/` et installe l'app sur le téléphone (Partager → « Sur l'écran d'accueil »).
+
+Tester la version Pages en local : `EXPO_BASE_URL=/multivers EXPO_PUBLIC_API_URL=https://api.mondomaine.fr npm run build:pages` (résultat dans `mobile/dist-pages/`).

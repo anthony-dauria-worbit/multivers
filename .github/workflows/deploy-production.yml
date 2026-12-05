@@ -1,0 +1,63 @@
+# Déploiement en production sur Plesk (même principe que OW-API-old).
+# Déclenché à chaque modification de « main » (ou à la main depuis l'onglet Actions).
+# GitHub appelle le webhook de l'extension Git de Plesk ; Plesk récupère le code et exécute les
+# « Additional deploy actions » (voir DEPLOY-PLESK.md).
+# Secret requis : PLESK_PROD_WEBHOOK_URL — Variable facultative : PLESK_PROD_WEBHOOK_STRICT_TLS=true
+name: Déployer en production (Plesk)
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Déclencher le webhook Plesk de production
+        shell: bash
+        env:
+          WEBHOOK_URL: ${{ secrets.PLESK_PROD_WEBHOOK_URL }}
+          STRICT_TLS: ${{ vars.PLESK_PROD_WEBHOOK_STRICT_TLS }}
+        run: |
+          set -euo pipefail
+          if [ -z "${WEBHOOK_URL:-}" ]; then
+            echo "Secret GitHub PLESK_PROD_WEBHOOK_URL manquant." >&2
+            exit 1
+          fi
+          strict_tls="${STRICT_TLS:-false}"
+          response_file="$(mktemp)"
+          curl_args=(
+            --silent
+            --show-error
+            --location
+            --output "$response_file"
+            --write-out "%{http_code}"
+            --request POST
+            --header "Content-Type: application/json"
+            --data '{}'
+            "$WEBHOOK_URL"
+          )
+          # Le certificat du panneau Plesk ne correspond pas toujours au nom du serveur : vérification TLS
+          # désactivée par défaut, réactivable avec la variable PLESK_PROD_WEBHOOK_STRICT_TLS=true.
+          if [ "${strict_tls,,}" != "true" ]; then
+            curl_args=(--insecure "${curl_args[@]}")
+          fi
+          http_code="$(curl "${curl_args[@]}")"
+          echo "Réponse du webhook Plesk : HTTP $http_code"
+          if [ -s "$response_file" ]; then
+            echo "Contenu :"
+            cat "$response_file"
+          fi
+          if [ "$http_code" -lt 200 ] || [ "$http_code" -ge 300 ]; then
+            echo "Échec du webhook Plesk." >&2
+            exit 1
+          fi

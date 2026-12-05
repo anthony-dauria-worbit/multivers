@@ -17,9 +17,18 @@ app.use(express.json({ limit: "12mb" })); // images en base64
 
 // Autorise l'application Expo en développement (autre port) et le téléphone sur le réseau local.
 app.use((req, res, next) => {
-  res.setHeader("Access-Control-Allow-Origin", "*");
+  // ALLOWED_ORIGINS (facultatif) : liste d'origines autorisées, ex. https://compte.github.io
+  // Sans valeur : toutes (sans risque ici, l'authentification passe par un jeton, pas par des cookies).
+  const allowed = (process.env.ALLOWED_ORIGINS || "").split(",").map((o) => o.trim()).filter(Boolean);
+  const origin = req.headers.origin;
+  if (!allowed.length) res.setHeader("Access-Control-Allow-Origin", "*");
+  else if (origin && allowed.includes(origin)) {
+    res.setHeader("Access-Control-Allow-Origin", origin);
+    res.setHeader("Vary", "Origin");
+  }
   res.setHeader("Access-Control-Allow-Methods", "GET,POST,PATCH,DELETE,OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+  res.setHeader("Access-Control-Max-Age", "600");
   if (req.method === "OPTIONS") return void res.sendStatus(204);
   next();
 });

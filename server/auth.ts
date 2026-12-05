@@ -90,7 +90,26 @@ interface PendingCode {
   purpose: "login" | "link";
   accountId?: string; // pour « link » : compte qui rattache cet e-mail
 }
-const codes = new Map<string, PendingCode>(); // clé : e-mail (en mémoire : un redémarrage invalide les codes)
+// Codes en attente, sur disque (hachés) : ils survivent à un redémarrage et restent valables même si
+// l'hébergeur (ex. Passenger sous Plesk) répartit les requêtes entre plusieurs processus.
+const CODES_FILE = path.join(DATA_DIR, "login-codes.json");
+const codes = {
+  all(): Record<string, PendingCode> {
+    const now = Date.now();
+    return Object.fromEntries(Object.entries(read<Record<string, PendingCode>>(CODES_FILE, {})).filter(([, c]) => c.expiresAt > now));
+  },
+  get(email: string): PendingCode | undefined {
+    return this.all()[email];
+  },
+  set(email: string, c: PendingCode) {
+    write(CODES_FILE, { ...this.all(), [email]: c });
+  },
+  delete(email: string) {
+    const all = this.all();
+    delete all[email];
+    write(CODES_FILE, all);
+  },
+};
 
 async function issueCode(email: string, ip: string, purpose: PendingCode["purpose"], accountId?: string) {
   throttle(`code:email:${email}`, 1, 45_000, "Un code vient d'être envoyé. Patiente un peu avant d'en redemander un.");
@@ -115,6 +134,7 @@ function consumeCode(email: string, code: unknown, purpose: PendingCode["purpose
     throw new GenerationError("Code expiré ou inexistant : demande un nouveau code.", 401);
   }
   p.attempts++;
+  codes.set(email, p);
   const ok = /^\d{6}$/.test(given) && crypto.timingSafeEqual(Buffer.from(p.hash), Buffer.from(sha256(`${email}:${given}`)));
   if (!ok) {
     if (p.attempts >= CODE_ATTEMPTS) {

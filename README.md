@@ -17,6 +17,10 @@ cp .env.example .env       # LLM_PROVIDER=ollama par défaut
 | `npm run dev` | Développement : serveur + application web Expo sur http://localhost:8081 |
 | `npm run phone` | **Téléphone** : construit la PWA et la sert sur http://&lt;IP-du-Mac&gt;:3001 (l'adresse s'affiche au démarrage) |
 | `npm run typecheck` | Vérifie les types (serveur + application) |
+| `npm run build:server` | Compile le serveur pour la production (`dist-server/`, utilisé par Plesk via `app.cjs`) |
+| `npm run build:pages` | Construit l'interface pour GitHub Pages (`mobile/dist-pages/`) |
+
+**Mise en ligne** : `DEPLOY-PLESK.md` (déploiement automatique sur Plesk par webhook, comme les anciens projets OneWallet) et `DEPLOY.md` (VPS sans Plesk, et interface sur GitHub Pages).
 
 L'application Ollama doit tourner (icône dans la barre de menus, ou `ollama serve`).
 

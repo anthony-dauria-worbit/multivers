@@ -10,7 +10,10 @@
     "start": "tsx server/index.ts",
     "phone": "npm run build:web && npm start",
     "typecheck": "tsc --noEmit && cd mobile && npx tsc --noEmit",
-    "postinstall": "cd mobile && npm install"
+    "postinstall": "node -e \"process.env.SKIP_MOBILE || require('child_process').execSync('npm install', { cwd: 'mobile', stdio: 'inherit' })\"",
+    "build:pages": "cd mobile && node scripts/build-pages.mjs",
+    "build:server": "esbuild server/index.ts --bundle --platform=node --format=esm --target=node20 --packages=external --sourcemap --outfile=dist-server/index.mjs",
+    "start:prod": "node dist-server/index.mjs"
   },
   "keywords": [],
   "author": "",
@@ -27,6 +30,7 @@
     "@types/node": "^26.6.11",
     "@types/nodemailer": "^8.0.2",
     "concurrently": "^10.1.0",
+    "esbuild": "^0.28.2",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2"
   },

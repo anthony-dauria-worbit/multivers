@@ -1,7 +1,10 @@
 # Dépendances et fichiers générés
 node_modules
 dist
+dist-server
+tmp
 mobile/dist
+mobile/dist-pages
 mobile/.expo
 *.tsbuildinfo
 *.tmp

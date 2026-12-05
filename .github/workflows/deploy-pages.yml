@@ -1,0 +1,65 @@
+# Publie l'application web sur GitHub Pages à chaque modification de « main ».
+# Prérequis (Settings du dépôt) :
+#   - Pages → Source : « GitHub Actions »
+#   - Secrets and variables → Actions → Variables : API_URL = adresse HTTPS du serveur Multivers
+name: Déployer sur GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+
+      - name: Installer les dépendances de l'application
+        working-directory: mobile
+        run: npm ci
+
+      - name: Vérifier la configuration
+        if: ${{ vars.API_URL == '' }}
+        run: |
+          echo "::error::Variable API_URL manquante (Settings → Secrets and variables → Actions → Variables)."
+          exit 1
+
+      - name: Construire pour GitHub Pages
+        working-directory: mobile
+        env:
+          EXPO_PUBLIC_API_URL: ${{ vars.API_URL }}
+          # Site de projet : https://compte.github.io/<dépôt>/ (vide si le dépôt s'appelle compte.github.io)
+          EXPO_BASE_URL: ${{ endsWith(github.event.repository.name, '.github.io') && '/' || format('/{0}', github.event.repository.name) }}
+        run: node scripts/build-pages.mjs
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: mobile/dist-pages
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
