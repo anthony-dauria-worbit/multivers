@@ -2,6 +2,7 @@ import { ScrollView, StyleSheet, Text, View } from "react-native";
 import type { Fact } from "../../../shared/types";
 import { Avatar, Empty, IconButton, TopBar, styles as ui } from "../components/ui";
 import { api } from "../lib/api";
+import { shortName } from "../lib/format";
 import { useCharacters, useStore } from "../lib/store";
 import { colors } from "../lib/theme";
 
@@ -43,7 +44,7 @@ export default function Memory() {
                       ))}
                     </View>
                     <Text style={s.groupTitle} numberOfLines={1}>
-                      🔒 Connu de {members.map((m) => m.name.split(" ")[0]).join(", ") || "personnages supprimés"}
+                      🔒 Connu de {members.map((m) => shortName(m)).join(", ") || "personnages supprimés"}
                     </Text>
                   </>
                 )}

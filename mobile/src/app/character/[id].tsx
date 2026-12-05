@@ -4,7 +4,7 @@ import { PostCard } from "../../components/PostCard";
 import { AvatarPicker } from "../../components/media";
 import { Button, Empty, TopBar, Verified, styles as ui } from "../../components/ui";
 import { api } from "../../lib/api";
-import { formatCount } from "../../lib/format";
+import { formatCount, shortName } from "../../lib/format";
 import { isImage } from "../../lib/images";
 import { useCharacter, useStore } from "../../lib/store";
 import { colors } from "../../lib/theme";
@@ -62,7 +62,7 @@ export default function CharacterScreen() {
           <Button
             style={{ flex: 1 }}
             icon="sparkle"
-            label={feedPending ? "Rédaction…" : `Faire publier ${c.name.split(" ")[0]}`}
+            label={feedPending ? "Rédaction…" : `Faire publier ${shortName(c)}`}
             disabled={feedPending}
             onPress={() => run((p, u) => api.feed(p, u, 2, c.id))}
           />

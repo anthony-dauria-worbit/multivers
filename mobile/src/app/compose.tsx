@@ -7,6 +7,7 @@ import { FadeIn, PressableScale, TypingDots } from "../components/motion";
 import { Avatar, Button, Icon, styles as ui } from "../components/ui";
 import { api } from "../lib/api";
 import { haptic } from "../lib/haptics";
+import { shortName } from "../lib/format";
 import { pickAndUpload } from "../lib/images";
 import { useCharacters, useStore } from "../lib/store";
 import { colors } from "../lib/theme";
@@ -84,7 +85,7 @@ export default function Compose() {
         {chars.map((c) => (
           <PressableScale key={c.id} onPress={() => (haptic.tap(), setActingAs(c.id))} style={[s.asChip, actingAs === c.id && s.asOn]}>
             <Avatar info={c} size={24} />
-            <Text style={s.asText}>{c.name.split(" ")[0]}</Text>
+            <Text style={s.asText}>{shortName(c)}</Text>
           </PressableScale>
         ))}
       </ScrollView>

@@ -4,6 +4,7 @@ import { Animated, Platform, Pressable, StyleSheet, Text, View } from "react-nat
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useClock } from "../lib/clock";
 import { haptic } from "../lib/haptics";
+import { shortName } from "../lib/format";
 import { useStore } from "../lib/store";
 import { colors } from "../lib/theme";
 import { Avatar } from "./ui";
@@ -81,7 +82,7 @@ export function MessageNotice() {
     setNotice({
       key: m.id,
       convId: c.id,
-      title: c.isGroup ? `${author.name.split(" ")[0]} · ${c.title}` : author.name,
+      title: c.isGroup ? `${shortName(author)} · ${c.title}` : author.name,
       text: m.text,
       avatar: author.avatar,
       color: author.color,

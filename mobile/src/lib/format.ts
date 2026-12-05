@@ -49,3 +49,8 @@ export function confirm(message: string): Promise<boolean> {
     ]),
   );
 }
+
+// Nom court d'un personnage : nom d'usage s'il est défini (« Rogue »), sinon le prénom.
+export function shortName(c: { name: string; shortName?: string }): string {
+  return c.shortName || c.name.split(" ")[0];
+}

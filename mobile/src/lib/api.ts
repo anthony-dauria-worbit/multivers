@@ -1,6 +1,6 @@
 import Constants from "expo-constants";
 import { Platform } from "react-native";
-import type { Account, Character, Persona, ProfileSummary, StateResponse } from "../../../shared/types";
+import type { Account, AuthTokens, Character, Persona, PersonaField, ProfileSummary, StateResponse, StoryTemplate } from "../../../shared/types";
 
 // Adresse du serveur (le Mac qui fait tourner l'IA).
 // - Web servi par le serveur lui-même (PWA) : même origine.
@@ -23,45 +23,84 @@ export class ApiError extends Error {
   constructor(
     message: string,
     public status = 0,
+    public code?: string,
   ) {
     super(message);
   }
 }
 
-// Jeton de session (renseigné par le store après connexion) et réaction à une session expirée.
-let authToken: string | null = null;
-let onUnauthorized: (() => void) | null = null;
-export function setAuthToken(t: string | null) {
-  authToken = t;
+// Session : jeton d'accès (24 h) + jeton de rafraîchissement. Quand le jeton d'accès expire,
+// l'API le renouvelle automatiquement (une seule fois, même si plusieurs requêtes échouent en même temps).
+let tokens: AuthTokens | null = null;
+let onTokens: ((t: AuthTokens | null) => void) | null = null;
+let refreshing: Promise<boolean> | null = null;
+export function setTokens(t: AuthTokens | null) {
+  tokens = t;
 }
-export function setOnUnauthorized(fn: () => void) {
-  onUnauthorized = fn;
+// Le store est prévenu à chaque renouvellement (pour sauvegarder) ou en cas de session perdue (null).
+export function onTokensChange(fn: (t: AuthTokens | null) => void) {
+  onTokens = fn;
 }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
-  let res: Response;
+async function rawFetch(method: string, path: string, body?: unknown, withAuth = true): Promise<Response> {
   const headers: Record<string, string> = {};
   if (body !== undefined) headers["Content-Type"] = "application/json";
-  if (authToken) headers.Authorization = `Bearer ${authToken}`;
+  if (withAuth && tokens) headers.Authorization = `Bearer ${tokens.accessToken}`;
   try {
-    res = await fetch(`${API_BASE}/api${path}`, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined });
+    return await fetch(`${API_BASE}/api${path}`, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined });
   } catch {
     throw new ApiError("Serveur injoignable. Vérifie que le Mac est allumé et que le serveur tourne.");
   }
+}
+
+export async function refreshSession(): Promise<boolean> {
+  if (!tokens?.refreshToken) return false;
+  refreshing ??= (async () => {
+    try {
+      const res = await rawFetch("POST", "/auth/refresh", { refreshToken: tokens!.refreshToken }, false);
+      if (!res.ok) throw new Error("refresh");
+      const data = (await res.json()) as AuthTokens;
+      tokens = { accessToken: data.accessToken, accessExpiresAt: data.accessExpiresAt, refreshToken: data.refreshToken, refreshExpiresAt: data.refreshExpiresAt };
+      onTokens?.(tokens);
+      return true;
+    } catch {
+      tokens = null;
+      onTokens?.(null);
+      return false;
+    } finally {
+      setTimeout(() => (refreshing = null), 0);
+    }
+  })();
+  return refreshing;
+}
+
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  // Jeton sur le point d'expirer : on le renouvelle avant l'appel.
+  if (tokens && tokens.accessExpiresAt - Date.now() < 60_000 && !path.startsWith("/auth/")) await refreshSession();
+  let res = await rawFetch(method, path, body);
+  if (res.status === 401 && tokens) {
+    const err = (await res.clone().json().catch(() => ({}))) as { code?: string };
+    if (err.code === "token_expired" && (await refreshSession())) res = await rawFetch(method, path, body);
+    else if (err.code === "unauthenticated") {
+      tokens = null;
+      onTokens?.(null);
+    }
+  }
   const data = await res.json().catch(() => ({}));
-  if (res.status === 401 && authToken && !path.startsWith("/auth/login")) onUnauthorized?.();
-  if (!res.ok) throw new ApiError((data as { error?: string }).error || `Erreur ${res.status}`, res.status);
+  if (!res.ok) throw new ApiError((data as { error?: string }).error || `Erreur ${res.status}`, res.status, (data as { code?: string }).code);
   return data as T;
 }
 
-export interface AuthResponse {
-  token: string;
+export interface AuthResponse extends AuthTokens {
   account: Account;
   personas: ProfileSummary[];
   claimed?: number;
+  isNew?: boolean;
+  emailRequired?: boolean;
 }
 
 export interface UniverseMeta {
+  personaFields: PersonaField[];
   id: string;
   name: string;
   emoji: string;
@@ -73,18 +112,43 @@ export interface UniverseMeta {
 const U = (pid: string, uid: string) => `/personas/${pid}/universes/${uid}`;
 
 export const api = {
-  authConfig: () => request<{ inviteRequired: boolean }>("GET", "/auth/config"),
-  signup: (b: { username: string; password: string; displayName?: string; inviteCode?: string }) => request<AuthResponse>("POST", "/auth/signup", b),
-  login: (b: { username: string; password: string }) => request<AuthResponse>("POST", "/auth/login", b),
+  authConfig: () => request<{ inviteRequired: boolean; emailConfigured: boolean }>("GET", "/auth/config"),
+  // Connexion par e-mail : code à usage unique
+  requestCode: (email: string) => request<{ sent: boolean }>("POST", "/auth/request-code", { email }),
+  verifyCode: (b: { email: string; code: string; inviteCode?: string }) => request<AuthResponse>("POST", "/auth/verify", b),
+  legacyLogin: (b: { username: string; password: string }) => request<AuthResponse>("POST", "/auth/legacy-login", b),
+  linkEmailRequest: (email: string) => request<{ sent: boolean }>("POST", "/auth/link-email/request", { email }),
+  linkEmailVerify: (email: string, code: string) => request<AuthResponse>("POST", "/auth/link-email/verify", { email, code }),
   me: () => request<{ account: Account; personas: ProfileSummary[] }>("GET", "/auth/me"),
   logout: () => request<unknown>("POST", "/auth/logout"),
-  changePassword: (current: string, next: string) => request<unknown>("POST", "/auth/password", { current, next }),
 
   profiles: () => request<ProfileSummary[]>("GET", "/personas"),
   createProfile: (p: { name: string; avatar: string; color: string; description?: string }) => request<ProfileSummary>("POST", "/personas", p),
   updateProfile: (id: string, p: Partial<ProfileSummary>) => request<ProfileSummary>("PATCH", `/personas/${id}`, p),
   deleteProfile: (id: string) => request<unknown>("DELETE", `/personas/${id}`),
   universes: () => request<UniverseMeta[]>("GET", "/universes"),
+
+  // Histoires originales : bibliothèque partagée
+  listStories: (universeId: string) => request<StoryTemplate[]>("GET", `/stories?universeId=${encodeURIComponent(universeId)}`),
+  getStory: (id: string) => request<StoryTemplate>("GET", `/stories/${id}`),
+  createStory: (b: Partial<StoryTemplate>) => request<StoryTemplate>("POST", "/stories", b),
+  updateStory: (id: string, b: Partial<StoryTemplate>) => request<StoryTemplate>("PATCH", `/stories/${id}`, b),
+  deleteStory: (id: string) => request<unknown>("DELETE", `/stories/${id}`),
+  assistStory: (b: Partial<StoryTemplate>) => request<Record<string, string>>("POST", "/assist/story", b),
+  // Parties (par persona)
+  startStory: (pid: string, uid: string, templateId: string, roleId: string | null) =>
+    request<StateResponse & { runId: string }>("POST", `${U(pid, uid)}/story-runs`, { templateId, roleId }),
+  deleteRun: (pid: string, uid: string, rid: string) => request<StateResponse>("DELETE", `${U(pid, uid)}/story-runs/${rid}`),
+  storyEntry: (pid: string, uid: string, rid: string, text: string, mode: "narration" | "dialogue") =>
+    request<StateResponse>("POST", `${U(pid, uid)}/story-runs/${rid}/entries`, { text, mode }),
+  storyContinue: (pid: string, uid: string, rid: string) => request<StateResponse>("POST", `${U(pid, uid)}/story-runs/${rid}/continue`),
+  storyRegenerate: (pid: string, uid: string, rid: string) => request<StateResponse>("POST", `${U(pid, uid)}/story-runs/${rid}/regenerate`),
+  storyRewind: (pid: string, uid: string, rid: string, entryId: string) => request<StateResponse>("POST", `${U(pid, uid)}/story-runs/${rid}/rewind`, { entryId }),
+  storySuggest: (pid: string, uid: string, rid: string, mode: "narration" | "dialogue", draft: string) =>
+    request<{ text: string }>("POST", `${U(pid, uid)}/story-runs/${rid}/suggest`, { mode, draft }),
+  // ✨ Génère les champs vides (ou ceux listés dans targets : « base:appearance », « extra:house »…) d'une persona.
+  assistPersona: (b: { universeId: string; fields: Record<string, string>; extra: Record<string, string>; targets?: string[] }) =>
+    request<{ fields: Record<string, string>; extra: Record<string, string> }>("POST", "/assist/persona", b),
 
   state: (pid: string, uid: string) => request<StateResponse>("GET", U(pid, uid)),
   upload: (dataUrl: string) => request<{ url: string }>("POST", "/uploads", { data: dataUrl }),
@@ -119,6 +183,19 @@ export const api = {
   sendMessage: (pid: string, uid: string, cid: string, text: string) =>
     request<StateResponse>("POST", `${U(pid, uid)}/conversations/${cid}/messages`, { text }),
   continueChat: (pid: string, uid: string, cid: string) => request<StateResponse>("POST", `${U(pid, uid)}/conversations/${cid}/continue`),
+  // Outils façon Character.AI
+  regenerate: (pid: string, uid: string, cid: string) => request<StateResponse>("POST", `${U(pid, uid)}/conversations/${cid}/regenerate`),
+  selectVersion: (pid: string, uid: string, cid: string, index: number) =>
+    request<StateResponse>("POST", `${U(pid, uid)}/conversations/${cid}/version`, { index }),
+  rewind: (pid: string, uid: string, cid: string, messageId: string) =>
+    request<StateResponse>("POST", `${U(pid, uid)}/conversations/${cid}/rewind`, { messageId }),
+  editMessage: (pid: string, uid: string, cid: string, mid: string, text: string) =>
+    request<StateResponse>("PATCH", `${U(pid, uid)}/conversations/${cid}/messages/${mid}`, { text }),
+  restartConversation: (pid: string, uid: string, cid: string) =>
+    request<StateResponse & { forgotten: number }>("POST", `${U(pid, uid)}/conversations/${cid}/restart`),
+  skipTime: (pid: string, uid: string, cid: string, scale: "hours" | "day" | "week" | "month" | "auto") =>
+    request<StateResponse>("POST", `${U(pid, uid)}/conversations/${cid}/timeskip`, { scale }),
+  smartReplies: (pid: string, uid: string, cid: string) => request<{ replies: string[] }>("POST", `${U(pid, uid)}/conversations/${cid}/smart-replies`),
   markRead: (pid: string, uid: string, cid: string, at: number) =>
     request<StateResponse>("POST", `${U(pid, uid)}/conversations/${cid}/read`, { at }),
 

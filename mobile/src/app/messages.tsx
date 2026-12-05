@@ -1,16 +1,26 @@
 import { router } from "expo-router";
+import { useState } from "react";
 import { FlatList, Pressable, StyleSheet, Text, View } from "react-native";
 import type { Conversation } from "../../../shared/types";
 import { Shell } from "../components/Shell";
 import { GroupAvatar } from "../components/GroupAvatar";
-import { TypingDots } from "../components/motion";
+import { FadeIn, TypingDots } from "../components/motion";
+import { api } from "../lib/api";
+import { haptic } from "../lib/haptics";
 import { Button, Empty, Icon, TopBar, Verified, styles as ui } from "../components/ui";
 import { useClock } from "../lib/clock";
-import { timeAgo, unreadCount } from "../lib/format";
+import { confirm, timeAgo, unreadCount, shortName } from "../lib/format";
 import { useCharacters, useStore } from "../lib/store";
 import { colors } from "../lib/theme";
 
-function Row({ conv }: { conv: Conversation }) {
+// Suppression d'une conversation (les souvenirs déjà retenus par les personnages sont conservés).
+async function removeConversation(conv: Conversation, title: string) {
+  if (!(await confirm(`Supprimer la conversation « ${title} » ? Les messages seront effacés ; les souvenirs déjà retenus par les personnages sont conservés.`))) return;
+  haptic.medium();
+  await useStore.getState().run((p, u) => api.deleteConversation(p, u, conv.id));
+}
+
+function Row({ conv, editing }: { conv: Conversation; editing: boolean }) {
   const now = useClock();
   const chars = useCharacters();
   const visible = conv.messages.filter((m) => m.createdAt <= now);
@@ -19,10 +29,22 @@ function Row({ conv }: { conv: Conversation }) {
   const typing = conv.pending || conv.messages.length > visible.length;
   const other = chars.find((c) => c.id === conv.participantIds[0]);
   const title = conv.isGroup ? conv.title : (other?.name ?? "Conversation");
-  const lastAuthor = last ? (last.from === "me" ? "Vous" : chars.find((c) => c.id === last.from)?.name.split(" ")[0]) : "";
+  const lastAuthor = last ? (last.from === "me" ? "Vous" : (() => { const c = chars.find((x) => x.id === last.from); return c ? shortName(c) : ""; })()) : "";
 
   return (
-    <Pressable style={({ pressed }) => [s.row, pressed && { backgroundColor: "rgba(255,255,255,0.03)" }]} onPress={() => router.push(`/chat/${conv.id}`)}>
+    <Pressable
+      style={({ pressed }) => [s.row, pressed && { backgroundColor: "rgba(255,255,255,0.03)" }]}
+      onPress={() => (editing ? removeConversation(conv, title) : router.push(`/chat/${conv.id}`))}
+      onLongPress={() => removeConversation(conv, title)}
+      delayLongPress={450}
+    >
+      {editing && (
+        <FadeIn from="left">
+          <View style={s.trash}>
+            <Icon name="trash" size={18} color="#fff" />
+          </View>
+        </FadeIn>
+      )}
       <GroupAvatar ids={conv.participantIds} />
       <View style={{ flex: 1, minWidth: 0 }}>
         <View style={[ui.row, { gap: 4 }]}>
@@ -55,15 +77,26 @@ function Row({ conv }: { conv: Conversation }) {
 
 export default function Messages() {
   const convs = useStore((s) => s.data?.state.conversations) ?? [];
+  const [editing, setEditing] = useState(false);
   const sorted = [...convs].sort((a, b) => b.updatedAt - a.updatedAt);
   return (
     <Shell>
-      <TopBar title="Messages" subtitle="Privés et groupes" />
+      <TopBar
+        title="Messages"
+        subtitle={editing ? "Touchez une conversation pour la supprimer" : "Privés et groupes · appui long pour supprimer"}
+        right={
+          convs.length > 0 ? (
+            <Pressable onPress={() => (haptic.tap(), setEditing(!editing))} hitSlop={8} style={{ paddingHorizontal: 8 }}>
+              <Text style={{ color: colors.link, fontWeight: "700", fontSize: 15 }}>{editing ? "Terminé" : "Modifier"}</Text>
+            </Pressable>
+          ) : undefined
+        }
+      />
       <FlatList
         style={ui.screen}
         data={sorted}
         keyExtractor={(c) => c.id}
-        renderItem={({ item }) => <Row conv={item} />}
+        renderItem={({ item }) => <Row conv={item} editing={editing} />}
         ListHeaderComponent={
           <View style={[ui.row, ui.sep, { gap: 8, padding: 12 }]}>
             <Button style={{ flex: 1 }} icon="mail" label="Nouveau message" onPress={() => router.push("/new-chat")} />
@@ -79,6 +112,7 @@ export default function Messages() {
 const s = StyleSheet.create({
   row: { flexDirection: "row", gap: 12, alignItems: "center", paddingHorizontal: 14, paddingVertical: 11 },
   preview: { color: colors.textSoft, fontSize: 14, marginTop: 2 },
+  trash: { width: 32, height: 32, borderRadius: 16, backgroundColor: colors.danger, alignItems: "center", justifyContent: "center" },
   badge: { minWidth: 20, height: 20, borderRadius: 10, paddingHorizontal: 6, backgroundColor: colors.accent, alignItems: "center", justifyContent: "center" },
   badgeText: { color: colors.onAccent, fontSize: 12, fontWeight: "800" },
 });

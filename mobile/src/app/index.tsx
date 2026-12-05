@@ -8,6 +8,7 @@ import { Avatar, Button, Empty, Icon, IconButton, TopBar, styles as ui } from ".
 import { api } from "../lib/api";
 import { useClock } from "../lib/clock";
 import { haptic } from "../lib/haptics";
+import { shortName } from "../lib/format";
 import { useCharacters, useStore } from "../lib/store";
 import { colors } from "../lib/theme";
 
@@ -48,7 +49,7 @@ function StoriesRow() {
               <Avatar info={c} size={56} />
             </View>
             <Text style={[s.storyName, active(c) && { color: colors.text }]} numberOfLines={1}>
-              {c.name.split(" ")[0]}
+              {shortName(c)}
             </Text>
           </PressableScale>
         </FadeIn>

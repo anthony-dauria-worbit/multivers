@@ -1,14 +1,15 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { create } from "zustand";
 import type { Account, Character, ProfileSummary, StateResponse } from "../../../shared/types";
-import { api, ApiError, setAuthToken, setOnUnauthorized, type UniverseMeta } from "./api";
+import { api, ApiError, onTokensChange, refreshSession, setTokens, type AuthResponse, type UniverseMeta } from "./api";
 
 // L'état vit sur le serveur ; l'application en garde une copie qu'elle rafraîchit régulièrement.
 // Le profil choisi est mémorisé sur l'appareil (chaque personne choisit le sien au lancement).
 
 export type ToastKind = "error" | "success" | "info";
 
-const KEY_TOKEN = "multivers.token";
+const KEY_TOKENS = "multivers.session"; // jetons d'accès et de rafraîchissement
+const KEY_OLD_TOKEN = "multivers.token"; // ancien format (avant la connexion par e-mail)
 const KEY_PROFILE = "multivers.profileId";
 const KEY_UNIVERSE = "multivers.universeId";
 
@@ -24,7 +25,8 @@ interface Store {
   toast?: { msg: string; kind: ToastKind; id: number };
 
   init: () => Promise<void>;
-  authenticate: (mode: "login" | "signup", b: { username: string; password: string; displayName?: string; inviteCode?: string }) => Promise<string | null>;
+  // Ouvre la session à partir d'une réponse de connexion (code e-mail, ancien mot de passe, rattachement d'e-mail).
+  startSession: (r: AuthResponse) => Promise<void>;
   logout: () => Promise<void>;
   loadProfiles: () => Promise<void>;
   selectProfile: (id: string | null) => Promise<void>;
@@ -46,43 +48,44 @@ export const useStore = create<Store>((set, get) => ({
   offset: 0,
 
   init: async () => {
-    setOnUnauthorized(() => void get().logout());
-    const [token, pid, uid] = await Promise.all([AsyncStorage.getItem(KEY_TOKEN), AsyncStorage.getItem(KEY_PROFILE), AsyncStorage.getItem(KEY_UNIVERSE)]);
+    // Jetons renouvelés en arrière-plan : on les sauvegarde ; session perdue : retour à la connexion.
+    onTokensChange((t) => {
+      if (t) void AsyncStorage.setItem(KEY_TOKENS, JSON.stringify(t));
+      else void get().logout();
+    });
+    const [saved, pid, uid] = await Promise.all([AsyncStorage.getItem(KEY_TOKENS), AsyncStorage.getItem(KEY_PROFILE), AsyncStorage.getItem(KEY_UNIVERSE)]);
+    void AsyncStorage.removeItem(KEY_OLD_TOKEN);
     if (uid) set({ universeId: uid });
     try {
       set({ universes: await api.universes() });
-      if (token) {
-        setAuthToken(token);
+      const t = saved ? (JSON.parse(saved) as AuthResponse) : null;
+      if (t && t.refreshExpiresAt > Date.now()) {
+        setTokens(t);
+        if (t.accessExpiresAt - Date.now() < 60_000) await refreshSession();
         const me = await api.me();
         const valid = pid && me.personas.some((p) => p.id === pid) ? pid : null;
         set({ account: me.account, profiles: me.personas, profileId: valid });
-        if (valid) await get().refresh();
+        if (valid && me.account.email) await get().refresh();
       }
     } catch (e) {
-      if (!(e instanceof ApiError && e.status === 401)) get().showToast((e as Error).message);
+      if (!(e instanceof ApiError && (e.status === 401 || e.status === 403))) get().showToast((e as Error).message);
     } finally {
       set({ ready: true });
     }
   },
 
-  // Connexion ou inscription. Renvoie un message d'erreur, ou null si tout va bien.
-  authenticate: async (mode, b) => {
-    try {
-      const r = mode === "login" ? await api.login(b) : await api.signup(b);
-      setAuthToken(r.token);
-      await AsyncStorage.setItem(KEY_TOKEN, r.token);
-      set({ account: r.account, profiles: r.personas, profileId: null, data: null });
-      if (r.claimed) get().showToast(`${r.claimed} persona${r.claimed > 1 ? "s" : ""} existante${r.claimed > 1 ? "s" : ""} rattachée${r.claimed > 1 ? "s" : ""} à ton compte`, "success");
-      return null;
-    } catch (e) {
-      return (e as Error).message;
-    }
+  startSession: async (r) => {
+    const t = { accessToken: r.accessToken, accessExpiresAt: r.accessExpiresAt, refreshToken: r.refreshToken, refreshExpiresAt: r.refreshExpiresAt };
+    setTokens(t);
+    await AsyncStorage.setItem(KEY_TOKENS, JSON.stringify(t));
+    set({ account: r.account, profiles: r.personas, profileId: null, data: null });
+    if (r.claimed) get().showToast(`${r.claimed} persona${r.claimed > 1 ? "s" : ""} existante${r.claimed > 1 ? "s" : ""} rattachée${r.claimed > 1 ? "s" : ""} à ton compte`, "success");
   },
 
   logout: async () => {
     if (get().account) await api.logout().catch(() => {});
-    setAuthToken(null);
-    await AsyncStorage.multiRemove([KEY_TOKEN, KEY_PROFILE]);
+    setTokens(null);
+    await AsyncStorage.multiRemove([KEY_TOKENS, KEY_PROFILE]);
     set({ account: null, profiles: [], profileId: null, data: null });
   },
 
@@ -160,6 +163,7 @@ export function isBusy(d: StateResponse | null): boolean {
   return (
     !!s.feedPending ||
     s.posts.some((p) => p.pending || (p.wave && p.wave.end > now)) ||
-    s.conversations.some((c) => c.pending || c.messages.some((m) => m.createdAt > now))
+    s.conversations.some((c) => c.pending || c.messages.some((m) => m.createdAt > now)) ||
+    (s.stories ?? []).some((r) => r.pending || r.entries.some((e) => e.createdAt > now))
   );
 }

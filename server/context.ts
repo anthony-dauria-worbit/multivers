@@ -1,6 +1,6 @@
 // Construction du contexte envoyé à l'IA : univers, personnages, identité de l'utilisateur, souvenirs.
 import { getUniverse } from "../shared/universes";
-import type { Author, Character, Comment, Fact, Persona, Universe, UniverseState } from "../shared/types";
+import { shortName, type Author, type Character, type Comment, type Fact, type Persona, type ProfileSummary, type Universe, type UniverseState } from "../shared/types";
 import { GenerationError } from "./errors";
 import { getProfile, getState } from "./store";
 
@@ -11,6 +11,7 @@ export interface Ctx {
   characters: Character[];
   state: UniverseState;
   persona: Persona; // identité effective : persona du compte + réglages propres à l'univers
+  profile: ProfileSummary; // persona du compte (description détaillée : physique, histoire…)
 }
 
 // Nom, avatar et description viennent de la persona du compte (comme sur Character.AI) ;
@@ -26,7 +27,7 @@ export function buildCtx(profileId: string, universeId: string): Ctx {
   const state = getState(profileId, universeId);
   const overrides = state.avatarOverrides ?? {};
   const characters = [...universe.characters, ...state.customCharacters].map((c) => (overrides[c.id] ? { ...c, avatar: overrides[c.id] } : c));
-  return { profileId, universeId, universe, state, characters, persona: effectivePersona(profileId, state) };
+  return { profileId, universeId, universe, state, characters, persona: effectivePersona(profileId, state), profile: getProfile(profileId) };
 }
 
 export function findCharacter(ctx: Ctx, id: string): Character | undefined {
@@ -35,12 +36,40 @@ export function findCharacter(ctx: Ctx, id: string): Character | undefined {
 
 // Partie stable du prompt (univers, personnages, règles) : identique d'un appel à l'autre,
 // ce qui permet la mise en cache côté Claude.
-export function systemPrompt(ctx: Ctx): string {
+// mode "draft" : l'utilisateur demande un brouillon de SES propres messages (bouton ✨).
+// Les consignes changent alors : l'IA devient son assistant de rédaction.
+export function systemPrompt(ctx: Ctx, mode: "simulation" | "draft" = "simulation"): string {
   const { universe, characters, state } = ctx;
-  const roster = characters
-    .map((c) => `- id="${c.id}" | ${c.name} (@${c.handle}) — ${c.followers.toLocaleString("fr-FR")} abonnés\n  Personnalité : ${c.personality}`)
-    .join("\n");
   const p = ctx.persona;
+  // Fiche complète de chaque personnage : caractère, façon d'écrire, relations, messages-types.
+  const roster = characters
+    .map((c) =>
+      [
+        `## ${c.name} — id="${c.id}" — @${c.handle} — ${c.followers.toLocaleString("fr-FR")} abonnés`,
+        `Caractère : ${c.personality}`,
+        c.voice && `Façon d'écrire : ${c.voice}`,
+        c.relationships && `Relations : ${c.relationships}`,
+        c.examples?.length && `Exemples de messages (style à imiter, ne pas recopier) :\n${c.examples.map((e) => `  « ${e} »`).join("\n")}`,
+      ]
+        .filter(Boolean)
+        .join("\n"),
+    )
+    .join("\n\n");
+  const prof = ctx.profile;
+  const fields = universe.personaFields ?? [];
+  const extra = fields
+    .map((f) => (p.extra?.[f.id] ? `${f.label} : ${p.extra[f.id]}` : ""))
+    .filter(Boolean)
+    .join("\n");
+  const details = [
+    prof.age && `Âge : ${prof.age}`,
+    prof.appearance && `Physique : ${prof.appearance}`,
+    prof.personality && `Personnalité : ${prof.personality}`,
+    prof.backstory && `Histoire : ${prof.backstory}`,
+    extra,
+  ]
+    .filter(Boolean)
+    .join("\n");
   return `Tu es le moteur d'une application de simulation de réseau social. L'utilisateur joue dans un univers de fiction et tu fais vivre tous les autres comptes.
 
 # Univers : ${universe.name}
@@ -58,15 +87,21 @@ ${roster}
 # L'utilisateur
 ${p.name} (@${p.handle}) — ${p.followers.toLocaleString("fr-FR")} abonnés
 Rôle dans l'univers : ${p.role || "un habitant de cet univers"}
-Qui il/elle est (description de sa persona) : ${p.bio || "(non précisé)"}
+En bref : ${p.bio || "(non précisé)"}
+${details || "(pas de description détaillée)"}
+Les personnages connaissent ce qui est visible ou public chez l'utilisateur (physique, maison, rôle, réputation) ; son histoire personnelle, ils ne la connaissent que s'il l'a partagée ou si elle est notoire.
 
 # Règles d'écriture
 - Écris TOUT en français, hashtags compris (#Poudlard et non #Hogwarts), avec les noms français de l'univers. Comme sur un vrai réseau social : messages courts (en général 1 à 3 phrases), ton naturel, émojis et hashtags seulement si ça colle au personnage.
-- Chaque personnage garde sa voix, ses tics, ses opinions et ses relations avec les autres. Rends-les reconnaissables.
+- Chaque personnage doit être immédiatement reconnaissable : respecte sa fiche (caractère, façon d'écrire, relations) et le canon de l'univers. Un personnage ne fait jamais quelque chose qui trahit sa nature (Rogue n'est jamais chaleureux en public, Luna n'est jamais agressive, Hagrid ne parle pas comme un professeur). Mieux vaut un personnage qui se tait qu'un personnage qui sonne faux.
 - Les personnages réagissent seulement si c'est plausible pour eux ; mélange personnages et comptes anonymes variés (noms et pseudos inventés, crédibles dans l'univers).
 - Crée de la vie : désaccords, blagues internes, piques, soutiens, réponses entre personnages.
 - Les personnages se souviennent de ce qu'ils ont vécu avec l'utilisateur (voir « Souvenirs ») et y font référence naturellement quand c'est pertinent. Un personnage ne connaît QUE les souvenirs qu'il partage : jamais un secret confié à quelqu'un d'autre.
-- N'écris JAMAIS à la place de l'utilisateur (${p.name}) : ni commentaire, ni réponse, ni message en son nom. Lui seul écrit ses messages.
+${
+    mode === "draft"
+      ? `- Ici, tu es l'assistant de rédaction de ${p.name} : il/elle te demande des brouillons de SES propres publications et messages, écrits dans sa voix, qu'il/elle relira et modifiera avant de les envoyer. Rédige toujours le brouillon demandé.`
+      : `- N'écris JAMAIS à la place de l'utilisateur (${p.name}) : ni commentaire, ni réponse, ni message en son nom. Lui seul écrit ses messages.`
+  }
 - Ne brise jamais le quatrième mur : personne ne sait que c'est une simulation.
 - Les pseudos ne contiennent pas de @. Les nombres (likes, vues, partages) sont réalistes vis-à-vis du nombre d'abonnés de l'auteur et de l'intérêt du message.`;
 }
@@ -75,7 +110,7 @@ Qui il/elle est (description de sa persona) : ${p.bio || "(non précisé)"}
 
 function knownByLabel(ctx: Ctx, f: Fact): string {
   if (f.knownBy === "all") return "public";
-  const names = f.knownBy.map((id) => findCharacter(ctx, id)?.name.split(" ")[0] ?? id);
+  const names = f.knownBy.map((id) => (() => { const c = findCharacter(ctx, id); return c ? shortName(c) : id; })());
   return `connu seulement de ${names.join(", ")}`;
 }
 
@@ -106,6 +141,7 @@ export function authorLabel(ctx: Ctx, a: Author): string {
 
 export function speakerName(ctx: Ctx, from: string): string {
   if (from === "me") return `${ctx.persona.name} (l'utilisateur)`;
+  if (from === "narrator") return "[Ellipse]";
   return findCharacter(ctx, from)?.name ?? "Inconnu";
 }
 

@@ -315,7 +315,8 @@ function chatTranscript(ctx: Ctx, conv: Conversation): string {
 }
 
 // mode "reply" : répondre au dernier message de l'utilisateur ; "continue" : les personnages relancent d'eux-mêmes.
-export function generateChat(profileId: string, universeId: string, convId: string, mode: "reply" | "continue") {
+// opts.version : la réponse générée est une nouvelle version de la dernière réplique (régénération).
+export function generateChat(profileId: string, universeId: string, convId: string, mode: "reply" | "continue", opts: { version?: boolean } = {}) {
   const ok = mutate(profileId, universeId, (s) => {
     const c = s.conversations.find((x) => x.id === convId);
     if (!c || c.pending) return false;
@@ -359,7 +360,7 @@ ${instructions}
         if (!from) continue;
         const c = findCharacter(ctx, from)!;
         // Les petits modèles préfixent parfois la bulle par « Nom : » ou « @pseudo : ».
-        const prefix = new RegExp(`^\\s*(@?${escapeRe(c.handle)}|${escapeRe(c.name)}|${escapeRe(c.name.split(" ")[0])})\\s*:\\s*`, "i");
+        const prefix = new RegExp(`^\\s*(@?${escapeRe(c.handle)}|${escapeRe(c.name)}|${escapeRe(c.name.split(" ")[0])}|${escapeRe(c.shortName ?? c.name)})\\s*:\\s*`, "i");
         const text = m.text.replace(prefix, "").trim();
         if (!text) continue;
         t += Math.min(700 + text.length * 30, 4500); // temps de « frappe »
@@ -371,6 +372,173 @@ ${instructions}
         c.messages.push(...msgs);
         c.updatedAt = t;
         c.pending = false;
+        if (opts.version) {
+          c.turnVersions = [...(c.turnVersions ?? []), msgs];
+          c.turnIndex = c.turnVersions.length - 1;
+        } else {
+          c.turnVersions = undefined;
+          c.turnIndex = undefined;
+        }
+      });
+      afterConversation(profileId, universeId, convId);
+    },
+    (msg) =>
+      mutate(profileId, universeId, (s) => {
+        const c = s.conversations.find((x) => x.id === convId);
+        if (c) Object.assign(c, { pending: false, error: msg });
+      }),
+  );
+}
+
+// ---------- Outils de conversation façon Character.AI ----------
+
+// Dernière réplique des personnages : messages consécutifs en fin de conversation (hors utilisateur et ellipses).
+function lastTurnStart(conv: Conversation): number {
+  let i = conv.messages.length;
+  while (i > 0 && conv.messages[i - 1].from !== "me" && conv.messages[i - 1].from !== "narrator") i--;
+  return i;
+}
+
+// Après une coupe dans l'historique, garde le résumé et le curseur de mémoire cohérents.
+function afterTruncate(c: Conversation) {
+  if (c.summarizedCount > c.messages.length) {
+    c.summary = "";
+    c.summarizedCount = 0;
+  }
+  const last = c.messages[c.messages.length - 1];
+  c.memoryCursor = Math.min(c.memoryCursor, last ? last.createdAt : 0);
+  c.turnVersions = undefined;
+  c.turnIndex = undefined;
+  c.updatedAt = Date.now();
+}
+
+// Régénère la dernière réplique ; les versions précédentes restent consultables (‹ 1/3 ›).
+export function regenerateLastTurn(profileId: string, universeId: string, convId: string): boolean {
+  const mode = mutate(profileId, universeId, (s) => {
+    const c = s.conversations.find((x) => x.id === convId);
+    if (!c || c.pending) return null;
+    const start = lastTurnStart(c);
+    if (start >= c.messages.length) return null;
+    const tail = c.messages.slice(start);
+    if (!c.turnVersions?.length) {
+      c.turnVersions = [tail];
+      c.turnIndex = 0;
+    }
+    c.messages = c.messages.slice(0, start);
+    const prev = c.messages[c.messages.length - 1];
+    return prev?.from === "me" ? "reply" : "continue";
+  });
+  if (!mode) return false;
+  generateChat(profileId, universeId, convId, mode, { version: true });
+  return true;
+}
+
+// Affiche une autre version de la dernière réplique.
+export function selectTurnVersion(profileId: string, universeId: string, convId: string, index: number) {
+  mutate(profileId, universeId, (s) => {
+    const c = s.conversations.find((x) => x.id === convId);
+    if (!c || c.pending || !c.turnVersions?.[index]) return;
+    c.messages = [...c.messages.slice(0, lastTurnStart(c)), ...c.turnVersions[index]];
+    c.turnIndex = index;
+  });
+}
+
+// Revient en arrière : supprime ce message et tout ce qui suit.
+export function rewindFrom(profileId: string, universeId: string, convId: string, messageId: string) {
+  mutate(profileId, universeId, (s) => {
+    const c = s.conversations.find((x) => x.id === convId);
+    const i = c?.messages.findIndex((m) => m.id === messageId) ?? -1;
+    if (!c || i < 0) return;
+    c.messages = c.messages.slice(0, i);
+    c.pending = false;
+    afterTruncate(c);
+  });
+}
+
+// Modifie un de ses propres messages : la conversation repart de là.
+export function editUserMessage(profileId: string, universeId: string, convId: string, messageId: string, text: string) {
+  const ok = mutate(profileId, universeId, (s) => {
+    const c = s.conversations.find((x) => x.id === convId);
+    const i = c?.messages.findIndex((m) => m.id === messageId) ?? -1;
+    if (!c || i < 0 || c.messages[i].from !== "me" || c.pending) return false;
+    c.messages = [...c.messages.slice(0, i), { ...c.messages[i], text, createdAt: Date.now() }];
+    afterTruncate(c);
+    return true;
+  });
+  if (ok) generateChat(profileId, universeId, convId, "reply");
+}
+
+// Recommence la conversation : efface les messages et les souvenirs nés dans ce chat.
+export function restartConversation(profileId: string, universeId: string, convId: string): number {
+  return mutate(profileId, universeId, (s) => {
+    const c = s.conversations.find((x) => x.id === convId);
+    if (!c) return 0;
+    const members = [...c.participantIds].sort().join(",");
+    const before = s.memory.length;
+    // Souvenirs connus exactement des membres de ce chat = souvenirs formés dans ce chat.
+    s.memory = s.memory.filter((f) => f.knownBy === "all" || [...f.knownBy].sort().join(",") !== members);
+    Object.assign(c, { messages: [], summary: "", summarizedCount: 0, memoryCursor: 0, pending: false, error: undefined, turnVersions: undefined, turnIndex: undefined, updatedAt: Date.now() });
+    return before - s.memory.length;
+  });
+}
+
+// ---------- Passer le temps ----------
+
+export type TimeScale = "hours" | "day" | "week" | "month" | "auto";
+const SCALE_LABEL: Record<TimeScale, string> = {
+  hours: "quelques heures (le soir même, ou plus tard dans la journée)",
+  day: "environ une journée (le lendemain)",
+  week: "environ une semaine",
+  month: "environ un mois",
+  auto: "la durée qui a le plus de sens d'après la conversation (ex. jusqu'au rendez-vous prévu, après l'événement évoqué, au prochain match…)",
+};
+
+const TimeSkipSchema = z.object({
+  label: z.string().describe("Indication courte de l'ellipse, ex. « Le lendemain soir », « Trois jours plus tard », « Une semaine plus tard »"),
+  narration: z.string().describe("1 à 2 phrases de narration neutre : ce qui s'est passé entre-temps, cohérent avec la conversation et l'univers"),
+  messages: z.array(z.object({ authorId: z.string().describe("id du personnage qui écrit"), text: z.string() })).describe("1 à 3 messages des personnages au moment présent"),
+});
+
+export function skipTime(profileId: string, universeId: string, convId: string, scale: TimeScale) {
+  const ok = mutate(profileId, universeId, (s) => {
+    const c = s.conversations.find((x) => x.id === convId);
+    if (!c || c.pending) return false;
+    c.pending = true;
+    c.error = undefined;
+    return true;
+  });
+  if (!ok) return;
+
+  void run(
+    "passer le temps",
+    async () => {
+      const ctx = buildCtx(profileId, universeId);
+      const conv = ctx.state.conversations.find((x) => x.id === convId);
+      if (!conv) return;
+      const members = conv.participantIds.map((id) => findCharacter(ctx, id)).filter((c) => c !== undefined);
+      const task = `${memoryBlock(ctx, conv.participantIds)}
+Conversation privée ${conv.isGroup ? `de groupe « ${conv.title} » (membres : ${members.map((c) => `${c.name} id="${c.id}"`).join(", ")})` : `avec ${members[0]?.name} (id="${members[0]?.id}")`}.
+
+${chatTranscript(ctx, conv)}
+
+L'utilisateur demande de faire passer le temps : ${SCALE_LABEL[scale]}.
+1. Indique l'ellipse (label) et raconte en 1 à 2 phrases ce qui s'est passé entre-temps (narration), en restant cohérent avec la conversation, les souvenirs et la situation de l'histoire. N'invente pas d'action décisive de l'utilisateur à sa place.
+2. Puis écris 1 à 3 messages ${conv.isGroup ? "de membres du groupe" : `de ${members[0]?.name}`} envoyés à ce nouveau moment, qui tiennent compte du temps écoulé (ce qu'ils ont vécu, ce qui a changé, la suite de ce qui était prévu).`;
+      const out = await generate(systemPrompt(ctx), task, TimeSkipSchema);
+      const valid = new Set(members.map((c) => c.id));
+      let t = Date.now() + 400;
+      const msgs: Message[] = [{ id: uid(), from: "narrator", kind: "timeskip", text: `${out.label.trim()} — ${out.narration.trim()}`, createdAt: t }];
+      for (const m of out.messages.slice(0, 3)) {
+        const from = conv.isGroup ? (valid.has(m.authorId) ? m.authorId : undefined) : members[0]?.id;
+        if (!from || !m.text.trim()) continue;
+        t += Math.min(900 + m.text.length * 30, 4500);
+        msgs.push({ id: uid(), from, text: m.text.trim(), createdAt: t });
+      }
+      mutate(profileId, universeId, (s) => {
+        const c = s.conversations.find((x) => x.id === convId);
+        if (!c) return;
+        c.messages.push(...msgs);
+        Object.assign(c, { updatedAt: t, pending: false, turnVersions: undefined, turnIndex: undefined });
       });
       afterConversation(profileId, universeId, convId);
     },

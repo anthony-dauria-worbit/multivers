@@ -148,6 +148,12 @@ CLAUDE_MODEL=claude-opus-5-5     # ou claude-haiku-5-5 / claude-sonnet-5-5 pour 
 CLAUDE_EFFORT=low
 AUTOPLAY_INTERVAL_MS=120000
 SIGNUP_CODE=un-code-secret      # exigé pour créer un compte : génère-le avec `openssl rand -base64 12`
+# Envoi des codes de connexion (obligatoire en ligne) : une boîte mail de ton domaine (Plesk / OVH)
+SMTP_HOST=mail.mondomaine.fr
+SMTP_PORT=465
+SMTP_USER=no-reply@mondomaine.fr
+SMTP_PASSWORD=mot-de-passe-de-la-boite
+MAIL_FROM=Multivers <no-reply@mondomaine.fr>
 ```
 
 > Sans `SIGNUP_CODE`, n'importe qui trouvant l'adresse peut créer un compte et consommer ta clé API. Donne le code uniquement aux personnes que tu invites.

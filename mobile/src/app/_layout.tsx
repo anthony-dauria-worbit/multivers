@@ -46,6 +46,9 @@ export default function RootLayout() {
     if (!ready) return;
     if (!account) {
       if (path !== "/login") router.replace("/login");
+    } else if (!account.email) {
+      // Ancien compte à mot de passe : il doit d'abord rattacher un e-mail.
+      if (path !== "/link-email") router.replace("/link-email");
     } else if (!profileId && path !== "/profiles") router.replace("/profiles");
   }, [ready, account, profileId, path]);
 

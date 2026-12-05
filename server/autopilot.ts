@@ -41,8 +41,35 @@ ${recent || "(aucune)"}
 
 Propose une nouvelle publication pour ${ctx.universe.appName}, écrite par ${who}. Courte (1 à 3 phrases), dans l'air du temps de l'histoire, qui donnera envie aux autres de réagir.${draft}`;
     }
-    const out = await generate(systemPrompt(ctx), `${task}\nRéponds avec le texte seul, sans guillemets ni nom devant.`, SuggestSchema);
+    const out = await generate(systemPrompt(ctx, "draft"), `${task}\nRéponds avec le texte seul, sans guillemets ni nom devant.`, SuggestSchema);
     return out.text.trim().replace(/^[«"“]\s*|\s*[»"”]$/g, "");
+  }, "high");
+}
+
+// ---------- Réponses rapides (façon Teams) ----------
+
+const SmartSchema = z.object({
+  replies: z.array(z.string()).describe("exactement 3 réponses courtes (2 à 12 mots), de tons différents"),
+});
+
+// Trois réponses courtes que l'utilisateur pourrait envoyer au dernier message, dans sa voix.
+export async function smartReplies(profileId: string, universeId: string, conversationId: string): Promise<string[]> {
+  return enqueue(async () => {
+    const ctx = buildCtx(profileId, universeId);
+    const conv = ctx.state.conversations.find((c) => c.id === conversationId);
+    if (!conv) throw new Error("Conversation introuvable");
+    const recent = conv.messages.filter((m) => m.createdAt <= Date.now() + 60_000).slice(-12);
+    if (!recent.length) return [];
+    const task = `${memoryBlock(ctx, conv.participantIds, 30)}
+Conversation ${conv.isGroup ? `de groupe « ${conv.title} »` : `privée avec ${speakerName(ctx, conv.participantIds[0])}`} (derniers messages) :
+${recent.map((m) => `${speakerName(ctx, m.from)} : ${m.text}`).join("\n")}
+
+Propose 3 réponses COURTES (2 à 12 mots) que ${ctx.persona.name} pourrait envoyer tout de suite, comme les réponses suggérées d'une messagerie : une chaleureuse ou positive, une curieuse (question), une drôle ou espiègle. Naturelles, dans la voix de ${ctx.persona.name}, adaptées au dernier message. Pas de guillemets.`;
+    const out = await generate(systemPrompt(ctx, "draft"), task, SmartSchema);
+    return out.replies
+      .map((r) => r.trim().replace(/^[«"“]\s*|\s*[»"”]$/g, ""))
+      .filter((r) => r && r.length <= 120)
+      .slice(0, 3);
   }, "high");
 }
 

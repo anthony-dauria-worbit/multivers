@@ -15,6 +15,7 @@ const native = Platform.OS !== "web";
 const TABS: { path: string; icon: IconName; label: string }[] = [
   { path: "/", icon: "home", label: "Fil" },
   { path: "/characters", icon: "search", label: "Explorer" },
+  { path: "/stories", icon: "book", label: "Histoires" },
   { path: "/messages", icon: "mail", label: "Messages" },
   { path: "/me", icon: "user", label: "Profil" },
 ];

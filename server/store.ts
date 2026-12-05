@@ -74,7 +74,18 @@ export function claimOrphans(accountId: string): number {
   return n;
 }
 
-export function createProfile(accountId: string, input: { name: string; avatar: string; color: string; description?: string }): ProfileSummary {
+const DETAIL_KEYS = ["age", "appearance", "personality", "backstory"] as const;
+const DETAIL_MAX: Record<(typeof DETAIL_KEYS)[number], number> = { age: 40, appearance: 800, personality: 800, backstory: 2000 };
+function cleanDetails(input: Record<string, unknown>, fallback: Partial<ProfileSummary> = {}): Partial<ProfileSummary> {
+  const out: Partial<ProfileSummary> = {};
+  for (const k of DETAIL_KEYS) {
+    const v = input[k];
+    out[k] = typeof v === "string" ? v.trim().slice(0, DETAIL_MAX[k]) : fallback[k];
+  }
+  return out;
+}
+
+export function createProfile(accountId: string, input: { name: string; avatar: string; color: string; description?: string } & Record<string, unknown>): ProfileSummary {
   const name = input.name?.trim().slice(0, 40);
   if (!name) throw new GenerationError("La persona doit avoir un nom.", 400);
   const p: ProfileSummary = {
@@ -84,6 +95,7 @@ export function createProfile(accountId: string, input: { name: string; avatar: 
     avatar: cleanAvatar(input.avatar),
     color: input.color || "#3d3a8c",
     description: typeof input.description === "string" ? input.description.trim().slice(0, 600) : "",
+    ...cleanDetails(input),
     createdAt: Date.now(),
   };
   profiles = [...profiles, p];
@@ -91,7 +103,7 @@ export function createProfile(accountId: string, input: { name: string; avatar: 
   return p;
 }
 
-export function updateProfile(id: string, patch: Partial<Pick<ProfileSummary, "name" | "avatar" | "color" | "description">>): ProfileSummary {
+export function updateProfile(id: string, patch: Partial<Pick<ProfileSummary, "name" | "avatar" | "color" | "description" | "age" | "appearance" | "personality" | "backstory">>): ProfileSummary {
   const p = getProfile(id);
   const next: ProfileSummary = {
     ...p,
@@ -99,6 +111,7 @@ export function updateProfile(id: string, patch: Partial<Pick<ProfileSummary, "n
     avatar: patch.avatar !== undefined ? cleanAvatar(patch.avatar) : p.avatar,
     color: typeof patch.color === "string" && /^#[0-9a-f]{6}$/i.test(patch.color) ? patch.color : p.color,
     description: typeof patch.description === "string" ? patch.description.trim().slice(0, 600) : p.description,
+    ...cleanDetails(patch as Record<string, unknown>, p),
   };
   profiles = profiles.map((x) => (x.id === id ? next : x));
   writeJson(PROFILES_FILE, profiles);
@@ -188,6 +201,7 @@ export function clearPendingFlags() {
       s.feedPending = false;
       for (const post of s.posts) post.pending = false;
       for (const c of s.conversations) c.pending = false;
+      for (const r of s.stories ?? []) r.pending = false;
     }
   }
 }

@@ -1,7 +1,9 @@
 import { useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import type { Persona, StateResponse } from "../../../shared/types";
+import { router } from "expo-router";
 import { AvatarPicker } from "../components/media";
+import { isPersonaIncomplete } from "../components/PersonaForm";
 import { Avatar, Button, Field, IconButton, TopBar, styles as ui } from "../components/ui";
 import { api } from "../lib/api";
 import { confirm, formatCount } from "../lib/format";
@@ -34,9 +36,12 @@ function SettingsForm({ initial }: { initial: StateResponse }) {
   const [context, setContext] = useState(initial.state.context);
   const [nc, setNc] = useState(emptyChar);
   const { universe, state } = data;
+  const profile = useStore.getState().profiles.find((x) => x.id === useStore.getState().profileId);
 
   const save = async () => {
-    const res = await run((p, u) => api.settings(p, u, { persona: { ...persona, followers: Number(followers) || 0 }, context }));
+    const res = await run((p, u) =>
+      api.settings(p, u, { persona: { handle: persona.handle, role: persona.role, followers: Number(followers) || 0 }, context }),
+    );
     if (res) {
       await useStore.getState().loadProfiles(); // nom/avatar/description de la persona ont pu changer
       showToast("Réglages enregistrés", "success");
@@ -91,31 +96,22 @@ function SettingsForm({ initial }: { initial: StateResponse }) {
 
         <View style={s.section}>
           <Text style={s.h}>Ma persona</Text>
-          <Text style={ui.muted}>Nom, photo et description sont partagés dans tous les univers.</Text>
-          <AvatarPicker
-            value={persona.avatar}
-            color={colors.me}
-            onChange={(avatar) => {
-              setPersona({ ...persona, avatar });
-              void run((p, u) => api.settings(p, u, { persona: { avatar } })).then(() => useStore.getState().loadProfiles());
-            }}
-            onReset={() => {
-              setPersona({ ...persona, avatar: "🦉" });
-              void run((p, u) => api.settings(p, u, { persona: { avatar: "🦉" } }));
-            }}
-          />
-          <View style={[ui.row, { gap: 10 }]}>
-            {!isImage(persona.avatar) && (
-              <View style={{ width: 70 }}>
-                <Field label="Emoji" value={persona.avatar} onChangeText={(v) => setPersona({ ...persona, avatar: v })} style={{ textAlign: "center", fontSize: 20 }} />
-              </View>
-            )}
-            <Field label="Nom" value={persona.name} onChangeText={(v) => setPersona({ ...persona, name: v })} />
-          </View>
-          <Field label="Pseudo" value={persona.handle} autoCapitalize="none" onChangeText={(v) => setPersona({ ...persona, handle: v.replace(/^@/, "").replace(/\s/g, "_") })} />
-          <Field label="Qui es-tu ? (description de la persona)" value={persona.bio} multiline onChangeText={(v) => setPersona({ ...persona, bio: v })} />
+          <Pressable style={s.personaCard} onPress={() => profile && router.push({ pathname: "/persona-edit", params: { id: profile.id } })}>
+            <Avatar info={{ avatar: persona.avatar, color: profile?.color ?? colors.me }} size={52} />
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={ui.name} numberOfLines={1}>
+                {persona.name}
+              </Text>
+              <Text style={ui.muted} numberOfLines={2}>
+                {isPersonaIncomplete(profile) ? "⚠︎ Description à compléter (physique, personnalité, histoire)" : profile?.description || profile?.personality}
+              </Text>
+            </View>
+            <Text style={{ color: colors.link, fontWeight: "700" }}>Modifier ›</Text>
+          </Pressable>
+          <Text style={ui.muted}>Nom, photo, physique, personnalité, histoire et détails de l’univers (maison…) se modifient dans la fiche de ta persona.</Text>
           <Text style={[s.h, { marginTop: 8 }]}>Dans {universe.name}</Text>
-          <Field label="Mon rôle dans l'univers" value={persona.role} multiline hint="Qui es-tu pour les personnages ? (maison, métier, relations…)" onChangeText={(v) => setPersona({ ...persona, role: v })} />
+          <Field label="Pseudo" value={persona.handle} autoCapitalize="none" onChangeText={(v) => setPersona({ ...persona, handle: v.replace(/^@/, "").replace(/\s/g, "_") })} />
+          <Field label="Mon rôle dans l'univers" value={persona.role} multiline hint="Ce que les autres savent de toi ici (statut, réputation…)" onChangeText={(v) => setPersona({ ...persona, role: v })} />
           <Field label="Abonnés" value={followers} keyboardType="number-pad" onChangeText={setFollowers} hint="Sans limite : plus tu as d'abonnés, plus tes publications font réagir." />
           <View style={s.chips}>
             {[100, 10_000, 500_000, 10_000_000].map((n) => (
@@ -170,6 +166,7 @@ function SettingsForm({ initial }: { initial: StateResponse }) {
 }
 
 const s = StyleSheet.create({
+  personaCard: { flexDirection: "row", alignItems: "center", gap: 12, padding: 12, borderRadius: 14, backgroundColor: colors.panel, borderWidth: 1, borderColor: colors.line },
   section: { padding: 14, gap: 12, borderBottomWidth: 1, borderBottomColor: colors.line },
   h: { color: colors.text, fontSize: 17, fontWeight: "800" },
   chips: { flexDirection: "row", flexWrap: "wrap", gap: 8 },

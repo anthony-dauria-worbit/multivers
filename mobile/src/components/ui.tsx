@@ -41,6 +41,7 @@ const icons = {
   play: "M7 5v14l12-7z",
   pause: "M8 5v14 M16 5v14",
   close: "M6 6l12 12 M18 6L6 18",
+  book: "M4 5.5C6.5 4 9.5 4 12 5.5v14c-2.5-1.5-5.5-1.5-8 0z M12 5.5c2.5-1.5 5.5-1.5 8 0v14c-2.5-1.5-5.5-1.5-8 0",
 } as const;
 
 export type IconName = keyof typeof icons;

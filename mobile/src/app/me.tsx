@@ -1,5 +1,6 @@
 import { router } from "expo-router";
 import { FlatList, Pressable, StyleSheet, Text, View } from "react-native";
+import { isPersonaIncomplete } from "../components/PersonaForm";
 import { PostCard } from "../components/PostCard";
 import { Shell } from "../components/Shell";
 import { Avatar, Button, Empty, Icon, TopBar, styles as ui, type IconName } from "../components/ui";
@@ -45,7 +46,7 @@ export default function Me() {
               <View style={s.ring}>
                 <Avatar info={{ avatar: p.avatar, color: profile?.color ?? colors.me }} size={84} />
               </View>
-              <Button variant="ghost" label="Éditer" onPress={() => router.push("/settings")} />
+              <Button variant="ghost" label="Ma persona" onPress={() => profile && router.push({ pathname: "/persona-edit", params: { id: profile.id } })} />
             </View>
             <View style={s.info}>
               <Text style={[ui.name, { fontSize: 21, fontWeight: "800" }]}>{p.name}</Text>
@@ -56,13 +57,19 @@ export default function Me() {
                 <Text style={{ color: colors.text, fontWeight: "700" }}>{formatCount(p.followers)}</Text> abonnés
               </Text>
             </View>
+            {isPersonaIncomplete(profile) && (
+              <Pressable style={s.incomplete} onPress={() => profile && router.push({ pathname: "/persona-edit", params: { id: profile.id } })}>
+                <Text style={{ color: colors.accent, fontWeight: "700" }}>✍️ Complète ta persona</Text>
+                <Text style={ui.muted}>Physique, personnalité, histoire, maison… Les personnages te répondront en fonction.</Text>
+              </Pressable>
+            )}
             <Link icon="brain" label="Mémoire des personnages" hint={`${facts} souvenir${facts > 1 ? "s" : ""} retenu${facts > 1 ? "s" : ""} automatiquement`} onPress={() => router.push("/memory")} />
             <Link icon="settings" label="Réglages de l'univers" hint="Profil, situation de l'histoire, personnages" onPress={() => router.push("/settings")} />
             <Link icon="swap" label="Changer de persona" hint={profile ? `Persona actuelle : ${profile.name}` : undefined} onPress={() => router.push("/profiles")} />
             <Link
               icon="user"
               label="Se déconnecter"
-              hint={account ? `Compte @${account.username}` : undefined}
+              hint={account ? `Compte ${account.email ?? `@${account.username}`}` : undefined}
               onPress={async () => {
                 if (!(await confirm("Se déconnecter de ce compte sur cet appareil ?"))) return;
                 await logout();
@@ -86,5 +93,6 @@ const s = StyleSheet.create({
   info: { padding: 14, gap: 3, borderBottomWidth: 1, borderBottomColor: colors.line },
   bio: { color: colors.text, fontSize: 15, lineHeight: 21, marginVertical: 4 },
   link: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 14, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: colors.line },
+  incomplete: { margin: 14, marginBottom: 0, padding: 14, gap: 4, borderRadius: 14, borderWidth: 1, borderColor: colors.accent, backgroundColor: "#2a2216" },
   section: { color: colors.muted, fontSize: 13, fontWeight: "700", padding: 14, paddingBottom: 6, textTransform: "uppercase", letterSpacing: 0.5 },
 });

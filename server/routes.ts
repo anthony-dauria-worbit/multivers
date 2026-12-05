@@ -1,12 +1,54 @@
 import { Router, type Request, type Response } from "express";
+import { shortName } from "../shared/types";
 import { getUniverse, universes } from "../shared/universes";
 import type { Character, Comment, Conversation, Persona, Post, StateResponse } from "../shared/types";
 import { buildCtx, flattenComments } from "./context";
 import { GenerationError } from "./errors";
-import { suggest } from "./autopilot";
-import { addUserComment, generateChat, generateFeed, generateReactions } from "./simulation";
+import { assistPersona } from "./assist";
+import {
+  addPlayerEntry,
+  assistStory,
+  createTemplate,
+  deleteRun,
+  deleteTemplate,
+  getTemplate,
+  listTemplates,
+  regenerateStory,
+  rewindStory,
+  startRun,
+  storyTurn,
+  suggestStory,
+  updateTemplate,
+} from "./stories";
+import { smartReplies, suggest } from "./autopilot";
+import {
+  addUserComment,
+  editUserMessage,
+  generateChat,
+  generateFeed,
+  generateReactions,
+  regenerateLastTurn,
+  restartConversation,
+  rewindFrom,
+  selectTurnVersion,
+  skipTime,
+} from "./simulation";
 import { saveImage } from "./uploads";
-import { bearer, changePassword, getAccount, inviteRequired, login, logout, requireAuth, signup } from "./auth";
+import {
+  bearer,
+  getAccount,
+  inviteRequired,
+  legacyLogin,
+  logout,
+  refresh,
+  requestLinkCode,
+  requestLoginCode,
+  requireAuth,
+  updateDisplayName,
+  verifyLinkCode,
+  verifyLoginCode,
+} from "./auth";
+import { mailConfigured } from "./mailer";
 import { assertOwner, claimOrphans, createProfile, deleteProfile, listProfiles, mutate, resetUniverse, uid, updateProfile } from "./store";
 
 export const api = Router();
@@ -36,20 +78,51 @@ const avatarValue = (v: unknown, fallback: string) => {
 
 const ip = (req: Request) => req.ip ?? "?";
 
-api.get("/auth/config", h(() => ({ inviteRequired: inviteRequired() })));
-api.post("/auth/signup", h((req) => {
-  const r = signup(req.body ?? {}, ip(req));
-  // Premier compte : il récupère les personas créées avant l'arrivée des comptes.
-  const claimed = r.isFirst ? claimOrphans(r.account.id) : 0;
-  return { token: r.token, account: r.account, personas: listProfiles(r.account.id), claimed };
-}));
-api.post("/auth/login", h((req) => {
-  const r = login(req.body ?? {}, ip(req));
-  return { token: r.token, account: r.account, personas: listProfiles(r.account.id) };
-}));
+api.get("/auth/config", h(() => ({ inviteRequired: inviteRequired(), emailConfigured: mailConfigured() })));
+
+// Envoi d'un code de connexion par e-mail.
+api.post("/auth/request-code", async (req, res) => {
+  try {
+    res.json(await requestLoginCode(req.body?.email, ip(req)));
+  } catch (e) {
+    res.status(e instanceof GenerationError ? e.status : 500).json({ error: (e as Error).message });
+  }
+});
+
+// Vérification du code : connexion (le compte est créé à la première connexion).
+api.post(
+  "/auth/verify",
+  h((req) => {
+    const r = verifyLoginCode(req.body ?? {}, ip(req));
+    // Premier compte : il récupère les personas créées avant l'arrivée des comptes.
+    const claimed = r.isFirst ? claimOrphans(r.account.id) : 0;
+    const { isFirst: _first, ...rest } = r;
+    return { ...rest, personas: listProfiles(r.account.id), claimed };
+  }),
+);
+
+// Renouvellement de la session (jeton d'accès de 24 h) avec rotation du jeton de rafraîchissement.
+api.post(
+  "/auth/refresh",
+  h((req) => {
+    const r = refresh(req.body?.refreshToken);
+    return { ...r, personas: listProfiles(r.account.id) };
+  }),
+);
+
+// Anciens comptes à mot de passe : connexion limitée au rattachement d'un e-mail.
+api.post(
+  "/auth/legacy-login",
+  h((req) => {
+    const r = legacyLogin(req.body ?? {}, ip(req));
+    return { ...r, personas: listProfiles(r.account.id), emailRequired: true };
+  }),
+);
+api.post("/auth/signup", (_req, res) => void res.status(410).json({ error: "La connexion se fait désormais par e-mail, avec un code à usage unique." }));
+api.post("/auth/login", (_req, res) => void res.status(410).json({ error: "La connexion se fait désormais par e-mail, avec un code à usage unique." }));
 
 // Tout le reste exige une session valide.
-api.use(["/auth/me", "/auth/logout", "/auth/password", "/personas", "/uploads"], requireAuth);
+api.use(["/auth/me", "/auth/logout", "/auth/link-email", "/auth/profile", "/personas", "/uploads", "/assist", "/stories"], requireAuth);
 
 const accountOf = (res: Response) => String(res.locals.accountId);
 
@@ -61,10 +134,25 @@ api.post("/auth/logout", (req, res) => {
   logout(bearer(req));
   res.json({ ok: true });
 });
-api.post("/auth/password", (req, res) => {
+api.patch("/auth/profile", (req, res) => {
   try {
-    changePassword(accountOf(res), req.body?.current, req.body?.next);
-    res.json({ ok: true });
+    res.json(updateDisplayName(accountOf(res), req.body?.displayName));
+  } catch (e) {
+    res.status(e instanceof GenerationError ? e.status : 500).json({ error: (e as Error).message });
+  }
+});
+// Rattacher (et vérifier) un e-mail : migration des anciens comptes, ou changement d'adresse.
+api.post("/auth/link-email/request", async (req, res) => {
+  try {
+    res.json(await requestLinkCode(accountOf(res), req.body?.email, ip(req)));
+  } catch (e) {
+    res.status(e instanceof GenerationError ? e.status : 500).json({ error: (e as Error).message });
+  }
+});
+api.post("/auth/link-email/verify", (req, res) => {
+  try {
+    const r = verifyLinkCode(accountOf(res), req.body?.email, req.body?.code);
+    res.json({ ...r, personas: listProfiles(r.account.id) });
   } catch (e) {
     res.status(e instanceof GenerationError ? e.status : 500).json({ error: (e as Error).message });
   }
@@ -77,6 +165,67 @@ api.param("pid", (req, res, next, pid) => {
     next();
   } catch (e) {
     res.status(404).json({ error: (e as Error).message });
+  }
+});
+
+// ---------- Aide à la création de persona (✨) ----------
+
+api.post("/assist/persona", async (req, res) => {
+  try {
+    const b = req.body ?? {};
+    const clean = (o: unknown): Record<string, string> =>
+      Object.fromEntries(Object.entries(o && typeof o === "object" ? o : {}).filter(([, v]) => typeof v === "string").map(([k, v]) => [k, str(v, 2000)]));
+    const result = await assistPersona(
+      str(b.universeId, 80),
+      { fields: clean(b.fields), extra: clean(b.extra) },
+      Array.isArray(b.targets) ? b.targets.filter((t: unknown) => typeof t === "string").slice(0, 20) : [],
+    );
+    res.json(result);
+  } catch (e) {
+    res.status(e instanceof GenerationError ? e.status : 500).json({ error: (e as Error).message || "Erreur" });
+  }
+});
+
+// ---------- Histoires originales : bibliothèque partagée ----------
+
+const fail = (res: Response, e: unknown) => res.status(e instanceof GenerationError ? e.status : 500).json({ error: (e as Error).message || "Erreur" });
+
+api.get("/stories", (req, res) => void res.json(listTemplates(accountOf(res), typeof req.query.universeId === "string" ? req.query.universeId : undefined)));
+api.post("/stories", (req, res) => {
+  try {
+    const acc = getAccount(accountOf(res));
+    res.json(createTemplate(accountOf(res), acc?.displayName || acc?.username || "Anonyme", req.body ?? {}));
+  } catch (e) {
+    fail(res, e);
+  }
+});
+api.get("/stories/:sid", (req, res) => {
+  try {
+    res.json(getTemplate(String(req.params.sid), accountOf(res)));
+  } catch (e) {
+    fail(res, e);
+  }
+});
+api.patch("/stories/:sid", (req, res) => {
+  try {
+    res.json(updateTemplate(String(req.params.sid), accountOf(res), req.body ?? {}));
+  } catch (e) {
+    fail(res, e);
+  }
+});
+api.delete("/stories/:sid", (req, res) => {
+  try {
+    deleteTemplate(String(req.params.sid), accountOf(res));
+    res.json({ ok: true });
+  } catch (e) {
+    fail(res, e);
+  }
+});
+api.post("/assist/story", async (req, res) => {
+  try {
+    res.json(await assistStory(str(req.body?.universeId, 80), req.body ?? {}));
+  } catch (e) {
+    fail(res, e);
   }
 });
 
@@ -99,7 +248,7 @@ api.delete("/personas/:pid", h((req) => deleteProfile(String(req.params.pid))));
 
 api.get(
   "/universes",
-  h(() => universes.map(({ id, name, emoji, tagline, appName, accent }) => ({ id, name, emoji, tagline, appName, accent }))),
+  h(() => universes.map(({ id, name, emoji, tagline, appName, accent, personaFields }) => ({ id, name, emoji, tagline, appName, accent, personaFields }))),
 );
 
 // ---------- État d'un univers pour un profil ----------
@@ -151,6 +300,7 @@ api.patch(
           role: persona.role !== undefined ? str(persona.role, 400) : s.persona.role,
           followers: Math.max(0, Math.round(Number(persona.followers ?? s.persona.followers) || 0)),
           handle: str(persona.handle ?? s.persona.handle, 40).replace(/^@/, "").replace(/\s+/g, "_") || s.persona.handle,
+          extra: persona.extra && typeof persona.extra === "object" ? cleanExtra(u, persona.extra, s.persona.extra) : s.persona.extra,
         };
       }
       if (typeof req.body.context === "string") s.context = str(req.body.context, 3000);
@@ -163,6 +313,20 @@ api.patch(
 );
 
 api.post(`${U}/reset`, act((_req, pid, u) => resetUniverse(pid, u)));
+
+// Champs propres à l'univers (maison, baguette…) : seuls les champs déclarés sont acceptés.
+function cleanExtra(universeId: string, input: Record<string, unknown>, previous: Record<string, string> = {}): Record<string, string> {
+  const out = { ...previous };
+  for (const f of getUniverse(universeId)?.personaFields ?? []) {
+    const v = input[f.id];
+    if (typeof v !== "string") continue;
+    const value = v.trim().slice(0, 200);
+    if (f.type === "select" && value && !f.options?.includes(value)) continue;
+    if (value) out[f.id] = value;
+    else delete out[f.id];
+  }
+  return out;
+}
 
 // ---------- Personnages créés ----------
 
@@ -337,7 +501,7 @@ api.post(
       existing?.id ??
       mutate(pid, u, (s) => {
         const now = Date.now();
-        const names = participantIds.map((id) => ctx.characters.find((c) => c.id === id)!.name.split(" ")[0]);
+        const names = participantIds.map((id) => shortName(ctx.characters.find((c) => c.id === id)!));
         const conv: Conversation = {
           id: uid(),
           participantIds,
@@ -389,6 +553,8 @@ api.post(
       const now = Date.now();
       c.messages.push({ id: uid(), from: "me", text, createdAt: now });
       c.updatedAt = now;
+      c.turnVersions = undefined;
+      c.turnIndex = undefined;
       c.lastReadAt = now;
     });
     generateChat(pid, u, convId, "reply");
@@ -396,6 +562,44 @@ api.post(
 );
 
 api.post(`${U}/conversations/:cid/continue`, act((req, pid, u) => generateChat(pid, u, String(req.params.cid), "continue")));
+
+// Outils façon Character.AI
+api.post(`${U}/conversations/:cid/regenerate`, act((req, pid, u) => void regenerateLastTurn(pid, u, String(req.params.cid))));
+api.post(`${U}/conversations/:cid/version`, act((req, pid, u) => selectTurnVersion(pid, u, String(req.params.cid), Number(req.body.index) || 0)));
+api.post(`${U}/conversations/:cid/rewind`, act((req, pid, u) => rewindFrom(pid, u, String(req.params.cid), str(req.body.messageId, 80))));
+api.patch(
+  `${U}/conversations/:cid/messages/:mid`,
+  act((req, pid, u) => {
+    const text = str(req.body.text, 2000);
+    if (!text) throw new GenerationError("Message vide", 400);
+    editUserMessage(pid, u, String(req.params.cid), String(req.params.mid), text);
+  }),
+);
+api.post(`${U}/conversations/:cid/restart`, (req, res) => {
+  const { pid, uid: u } = ids(req);
+  try {
+    const forgotten = restartConversation(pid, u, String(req.params.cid));
+    res.json({ forgotten, ...snapshot(pid, u) });
+  } catch (e) {
+    res.status(e instanceof GenerationError ? e.status : 500).json({ error: (e as Error).message });
+  }
+});
+api.post(
+  `${U}/conversations/:cid/timeskip`,
+  act((req, pid, u) => {
+    const scales = ["hours", "day", "week", "month", "auto"] as const;
+    const scale = scales.find((x) => x === req.body.scale) ?? "auto";
+    skipTime(pid, u, String(req.params.cid), scale);
+  }),
+);
+api.post(`${U}/conversations/:cid/smart-replies`, async (req, res) => {
+  const { pid, uid: u } = ids(req);
+  try {
+    res.json({ replies: await smartReplies(pid, u, String(req.params.cid)) });
+  } catch (e) {
+    res.status(e instanceof GenerationError ? e.status : 500).json({ error: (e as Error).message || "Erreur" });
+  }
+});
 
 api.post(
   `${U}/conversations/:cid/read`,
@@ -422,6 +626,49 @@ api.post(`${U}/suggest`, async (req, res) => {
   } catch (error) {
     const status = error instanceof GenerationError ? error.status : 500;
     res.status(status).json({ error: (error as Error).message || "Erreur" });
+  }
+});
+
+// ---------- Parties d'histoires (par persona) ----------
+
+api.post(`${U}/story-runs`, (req, res) => {
+  const { pid, uid: u } = ids(req);
+  try {
+    const runId = startRun(pid, u, accountOf(res), str(req.body.templateId, 80), str(req.body.roleId, 80) || null);
+    res.json({ runId, ...snapshot(pid, u) });
+  } catch (e) {
+    fail(res, e);
+  }
+});
+api.delete(`${U}/story-runs/:rid`, act((req, pid, u) => deleteRun(pid, u, String(req.params.rid))));
+api.post(`${U}/story-runs/:rid/entries`, (req, res) => {
+  const { pid, uid: u } = ids(req);
+  try {
+    const text = str(req.body.text, 3000);
+    if (!text) throw new GenerationError("Texte vide", 400);
+    addPlayerEntry(pid, u, accountOf(res), String(req.params.rid), text, req.body.mode === "narration" ? "narration" : "dialogue");
+    res.json(snapshot(pid, u));
+  } catch (e) {
+    fail(res, e);
+  }
+});
+api.post(`${U}/story-runs/:rid/continue`, (req, res) => {
+  const { pid, uid: u } = ids(req);
+  storyTurn(pid, u, accountOf(res), String(req.params.rid), "continue");
+  res.json(snapshot(pid, u));
+});
+api.post(`${U}/story-runs/:rid/regenerate`, (req, res) => {
+  const { pid, uid: u } = ids(req);
+  regenerateStory(pid, u, accountOf(res), String(req.params.rid));
+  res.json(snapshot(pid, u));
+});
+api.post(`${U}/story-runs/:rid/rewind`, act((req, pid, u) => rewindStory(pid, u, String(req.params.rid), str(req.body.entryId, 80))));
+api.post(`${U}/story-runs/:rid/suggest`, async (req, res) => {
+  const { pid, uid: u } = ids(req);
+  try {
+    res.json({ text: await suggestStory(pid, u, String(req.params.rid), req.body.mode === "narration" ? "narration" : "dialogue", str(req.body.draft, 2000)) });
+  } catch (e) {
+    fail(res, e);
   }
 });
 

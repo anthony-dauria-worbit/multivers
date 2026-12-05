@@ -32,7 +32,8 @@ L'application Ollama doit tourner (icône dans la barre de menus, ou `ollama ser
 
 ## Fonctionnalités
 
-- **Comptes et personas** (façon Character.AI) : un compte (identifiant + mot de passe) regroupe plusieurs **personas**, les identités que tu incarnes. Chaque persona a un nom, une photo ou un emoji, et une description « qui je suis » transmise aux personnages. Elle a aussi ses propres conversations et souvenirs dans chaque univers. Les profils créés avant l'arrivée des comptes sont rattachés au premier compte créé.
+- **Connexion sans mot de passe** : e-mail + code à usage unique (6 chiffres, 10 min) à chaque connexion ; jeton d'accès de 24 h renouvelé automatiquement (rotation du jeton de rafraîchissement, révocation en cas de réutilisation). Les anciens comptes à mot de passe rattachent un e-mail à leur première connexion.
+- **Comptes et personas** (façon Character.AI) : un compte regroupe plusieurs **personas**, les identités que tu incarnes. Chaque persona a un nom, une photo ou un emoji, et une description « qui je suis » transmise aux personnages. Elle a aussi ses propres conversations et souvenirs dans chaque univers. Les profils créés avant l'arrivée des comptes sont rattachés au premier compte créé.
 - **Mode auto** (bouton « Auto » en haut du fil) : tant que l'app est ouverte, l'univers vit tout seul. Les personnages publient, t'écrivent en privé et discutent dans les groupes.
 - **✨ Suggérer avec l'IA** : dans l'écran de publication et dans les conversations, l'IA rédige (ou améliore ton brouillon) dans ta voix, ou dans celle du personnage au nom duquel tu publies.
 - **Images** : photo d'avatar pour tes personas, tes personnages créés et même les personnages existants (appui sur leur avatar), et photos jointes aux publications.
@@ -45,6 +46,13 @@ L'application Ollama doit tourner (icône dans la barre de menus, ou `ollama ser
   - chaque souvenir sait **qui est au courant** : ce que tu confies à Hagrid en privé, Drago ne le saura jamais ; ce qui est publié est public ;
   - les longues conversations sont résumées au fil de l'eau ; la mémoire se condense quand elle grossit ;
   - l'écran « Mémoire » (onglet Profil) montre ce que les personnages ont retenu et permet d'oublier un souvenir.
+- **Histoires originales « Et si… »** (onglet Histoires), façon Character.AI :
+  - crée une réalité alternative : prémisse, ce qui change par rapport au canon, époque, scène d'ouverture, casting de personnages, rôles proposés (personas prêtes à jouer) ; ✨ l'IA peut tout compléter ;
+  - deux modes : **tu narres tout** (l'IA ne fait que parler à travers les personnages) ou **narration partagée** ;
+  - **partage** : une histoire publique apparaît dans la bibliothèque de tous les comptes, qui la jouent avec un rôle proposé ou leur propre persona ;
+  - chaque partie est une réalité à part, avec sa propre mémoire (résumé) ; ✨ suggérer la suite, régénérer, revenir en arrière.
+- **Conversations** : réponses rapides (3 propositions, façon Teams), menu ✨ (suggérer, passer le temps, régénérer, recommencer la conversation et ses souvenirs), appui long sur un message (copier, modifier, régénérer avec versions ‹ 1/3 ›, supprimer à partir d'ici).
+- **Personas détaillées** : physique, personnalité, histoire, champs propres à l'univers (maison, baguette, patronus…), avec génération ✨ champ par champ.
 - **Réglages** : identité dans l'univers (rôle, abonnés sans limite), situation de l'histoire, création de personnages.
 - Mise en forme : `[photo : description]`, `[sondage : ...]`, `#hashtags`, `@mentions` cliquables.
 
@@ -63,6 +71,8 @@ server/                  API Express (Node)
   store.ts               stockage JSON dans data/ (un fichier par persona)
   simulation.ts          génération : réactions, fil, messages privés et de groupe
   memory.ts              mémoire : extraction des faits, résumés, condensation
+  stories.ts             histoires originales : bibliothèque partagée, parties, narration
+  assist.ts              ✨ génération des champs de persona
   context.ts             construction des prompts (univers, personnages, souvenirs)
   queue.ts               file d'attente des appels IA (priorité à l'utilisateur, mémoire en fond)
   llm.ts / ollama.ts / claude.ts   fournisseurs d'IA
@@ -101,7 +111,7 @@ Pour l'application native plus tard, `EXPO_PUBLIC_API_URL` (dans `mobile/.env`) 
 
 ## Sécurité
 
-- Mots de passe hachés avec scrypt (sel aléatoire), jamais stockés en clair ; fichiers `accounts.json` et `sessions.json` lisibles par le seul propriétaire.
-- Sessions par jeton aléatoire (seul son hachage est conservé), expirées après 90 jours sans utilisation.
+- Connexion par code à usage unique envoyé par e-mail (haché, 10 min, 5 essais, envois limités) ; aucune information sur l'existence d'un compte.
+- Jeton d'accès de 24 h + jeton de rafraîchissement renouvelé à chaque utilisation (30 jours glissants) ; réutiliser un ancien jeton révoque la session. Seuls des hachages sont stockés.
 - Chaque persona n'est accessible que par son compte ; tentatives de connexion limitées.
 - Le serveur écoute sur le réseau local en HTTP : à n'exposer sur Internet que derrière HTTPS.

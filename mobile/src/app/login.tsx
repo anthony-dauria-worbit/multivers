@@ -2,6 +2,7 @@ import { router } from "expo-router";
 import { useEffect, useState } from "react";
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { CodeInput } from "../components/CodeInput";
 import { FadeIn } from "../components/motion";
 import { Button, styles as ui } from "../components/ui";
 import { api } from "../lib/api";
@@ -9,44 +10,90 @@ import { haptic } from "../lib/haptics";
 import { useStore } from "../lib/store";
 import { colors } from "../lib/theme";
 
-// Connexion / création de compte. Un compte regroupe plusieurs personas (comme sur Character.AI).
+const RESEND_DELAY = 45;
+
+// Connexion sans mot de passe : e-mail → code à usage unique reçu par e-mail.
 export default function Login() {
   const insets = useSafeAreaInsets();
-  const authenticate = useStore((s) => s.authenticate);
-  const [mode, setMode] = useState<"login" | "signup">("login");
-  const [username, setUsername] = useState("");
-  const [displayName, setDisplayName] = useState("");
-  const [password, setPassword] = useState("");
-  const [confirm, setConfirm] = useState("");
+  const startSession = useStore((s) => s.startSession);
+  const [step, setStep] = useState<"email" | "code" | "legacy">("email");
+  const [email, setEmail] = useState("");
+  const [code, setCode] = useState("");
   const [inviteCode, setInviteCode] = useState("");
   const [inviteRequired, setInviteRequired] = useState(false);
-  useEffect(() => {
-    api.authConfig().then((c) => setInviteRequired(c.inviteRequired)).catch(() => {});
-  }, []);
+  const [emailConfigured, setEmailConfigured] = useState(true);
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [cooldown, setCooldown] = useState(0);
 
-  const submit = async () => {
+  useEffect(() => {
+    api
+      .authConfig()
+      .then((c) => {
+        setInviteRequired(c.inviteRequired);
+        setEmailConfigured(c.emailConfigured);
+      })
+      .catch(() => {});
+  }, []);
+  useEffect(() => {
+    if (cooldown <= 0) return;
+    const t = setTimeout(() => setCooldown((c) => c - 1), 1000);
+    return () => clearTimeout(t);
+  }, [cooldown]);
+
+  const fail = (e: unknown) => {
+    haptic.medium();
+    setError((e as Error).message);
+  };
+
+  const sendCode = async () => {
     setError(null);
-    if (mode === "signup" && password !== confirm) return setError("Les deux mots de passe ne correspondent pas.");
     setBusy(true);
-    const err = await authenticate(mode, { username: username.trim(), password, displayName: displayName.trim() || undefined, inviteCode: inviteCode.trim() || undefined });
-    setBusy(false);
-    if (err) {
-      haptic.medium();
-      setError(err);
-    } else {
+    try {
+      await api.requestCode(email.trim());
       haptic.success();
-      router.replace("/profiles");
+      setStep("code");
+      setCode("");
+      setCooldown(RESEND_DELAY);
+    } catch (e) {
+      fail(e);
+    } finally {
+      setBusy(false);
     }
   };
 
-  const field = (props: React.ComponentProps<typeof TextInput> & { label: string }) => (
-    <View style={{ gap: 6 }}>
-      <Text style={ui.fieldLabel}>{props.label}</Text>
-      <TextInput placeholderTextColor={colors.muted} autoCapitalize="none" autoCorrect={false} {...props} style={[ui.input, s.input]} />
-    </View>
-  );
+  const verify = async (c = code) => {
+    if (c.length !== 6 || busy) return;
+    setError(null);
+    setBusy(true);
+    try {
+      const r = await api.verifyCode({ email: email.trim(), code: c, inviteCode: inviteCode.trim() || undefined });
+      await startSession(r);
+      haptic.success();
+      router.replace("/profiles");
+    } catch (e) {
+      setCode("");
+      fail(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const legacy = async () => {
+    setError(null);
+    setBusy(true);
+    try {
+      const r = await api.legacyLogin({ username: username.trim(), password });
+      await startSession(r);
+      router.replace("/link-email");
+    } catch (e) {
+      fail(e);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   return (
     <KeyboardAvoidingView style={ui.screen} behavior={Platform.OS === "ios" ? "padding" : undefined}>
@@ -59,50 +106,78 @@ export default function Login() {
           <Text style={s.subtitle}>Les réseaux sociaux de tes univers préférés</Text>
         </FadeIn>
 
-        <FadeIn delay={120} style={s.card}>
-          <View style={s.tabs}>
-            {(["login", "signup"] as const).map((m) => (
-              <Pressable
-                key={m}
-                onPress={() => {
-                  haptic.tap();
-                  setMode(m);
-                  setError(null);
-                }}
-                style={[s.tab, mode === m && s.tabOn]}
-              >
-                <Text style={[s.tabText, mode === m && { color: colors.onAccent }]}>{m === "login" ? "Connexion" : "Créer un compte"}</Text>
+        <FadeIn key={step} delay={60} style={s.card}>
+          {step === "email" && (
+            <>
+              <Text style={s.cardTitle}>Connexion ou inscription</Text>
+              <Text style={ui.muted}>Pas de mot de passe : on t’envoie un code à usage unique par e-mail.</Text>
+              <View style={{ gap: 6 }}>
+                <Text style={ui.fieldLabel}>Adresse e-mail</Text>
+                <TextInput
+                  value={email}
+                  onChangeText={setEmail}
+                  placeholder="toi@exemple.fr"
+                  placeholderTextColor={colors.muted}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  keyboardType="email-address"
+                  textContentType="emailAddress"
+                  autoComplete="email"
+                  autoFocus
+                  onSubmitEditing={sendCode}
+                  style={[ui.input, s.input]}
+                />
+              </View>
+              {inviteRequired && (
+                <View style={{ gap: 6 }}>
+                  <Text style={ui.fieldLabel}>Code d’invitation (nouveau compte uniquement)</Text>
+                  <TextInput value={inviteCode} onChangeText={setInviteCode} placeholder="Demande-le à l’administrateur" placeholderTextColor={colors.muted} autoCapitalize="none" style={[ui.input, s.input]} />
+                </View>
+              )}
+              {error && <Text style={s.error}>⚠ {error}</Text>}
+              <Button label={busy ? "Envoi…" : "Recevoir mon code"} disabled={busy || !email.includes("@")} onPress={sendCode} />
+              <Pressable onPress={() => (setError(null), setStep("legacy"))} hitSlop={6}>
+                <Text style={s.link}>J’avais un compte avec mot de passe</Text>
               </Pressable>
-            ))}
-          </View>
-
-          {field({ label: "Identifiant", value: username, onChangeText: setUsername, placeholder: "ex. anthony", textContentType: "username", autoComplete: "username" })}
-          {mode === "signup" && field({ label: "Nom affiché (facultatif)", value: displayName, onChangeText: setDisplayName, placeholder: "ex. Anthony", autoCapitalize: "words" })}
-          {field({
-            label: "Mot de passe",
-            value: password,
-            onChangeText: setPassword,
-            secureTextEntry: true,
-            placeholder: mode === "signup" ? "8 caractères minimum" : "",
-            textContentType: mode === "signup" ? "newPassword" : "password",
-            autoComplete: mode === "signup" ? "new-password" : "current-password",
-            onSubmitEditing: mode === "login" ? submit : undefined,
-          })}
-          {mode === "signup" &&
-            field({ label: "Confirmer le mot de passe", value: confirm, onChangeText: setConfirm, secureTextEntry: true, textContentType: "newPassword", autoComplete: "new-password", onSubmitEditing: submit })}
-          {mode === "signup" && inviteRequired && field({ label: "Code d’invitation", value: inviteCode, onChangeText: setInviteCode, placeholder: "Demande-le à l’administrateur" })}
-
-          {error && (
-            <FadeIn from="scale">
-              <Text style={s.error}>⚠ {error}</Text>
-            </FadeIn>
+            </>
           )}
-          <Button label={busy ? "…" : mode === "login" ? "Se connecter" : "Créer mon compte"} disabled={busy || !username.trim() || !password} onPress={submit} />
-          <Text style={[ui.muted, { textAlign: "center", fontSize: 12.5 }]}>
-            {mode === "signup"
-              ? "Ton compte regroupera tes personas : les identités que tu incarnes dans les univers."
-              : "Les données sont stockées sur le serveur (ton Mac)."}
-          </Text>
+
+          {step === "code" && (
+            <>
+              <Text style={s.cardTitle}>Saisis ton code</Text>
+              <Text style={ui.muted}>
+                Envoyé à <Text style={{ color: colors.text, fontWeight: "700" }}>{email.trim()}</Text>. Valable 10 minutes.
+              </Text>
+              {!emailConfigured && (
+                <Text style={s.devNote}>Mode local : l’envoi d’e-mails n’est pas configuré, le code s’affiche dans le terminal du serveur.</Text>
+              )}
+              <CodeInput value={code} onChange={setCode} onComplete={(v) => void verify(v)} error={!!error} />
+              {error && <Text style={s.error}>⚠ {error}</Text>}
+              <Button label={busy ? "Vérification…" : "Me connecter"} disabled={busy || code.length !== 6} onPress={() => verify()} />
+              <View style={[ui.row, { justifyContent: "space-between" }]}>
+                <Pressable onPress={() => (setStep("email"), setError(null))} hitSlop={6}>
+                  <Text style={s.link}>‹ Changer d’adresse</Text>
+                </Pressable>
+                <Pressable onPress={sendCode} disabled={cooldown > 0 || busy} hitSlop={6}>
+                  <Text style={[s.link, cooldown > 0 && { color: colors.muted }]}>{cooldown > 0 ? `Renvoyer (${cooldown} s)` : "Renvoyer le code"}</Text>
+                </Pressable>
+              </View>
+            </>
+          )}
+
+          {step === "legacy" && (
+            <>
+              <Text style={s.cardTitle}>Ancien compte</Text>
+              <Text style={ui.muted}>La connexion par mot de passe sert une dernière fois, pour rattacher une adresse e-mail à ton compte et retrouver tes personas.</Text>
+              <TextInput value={username} onChangeText={setUsername} placeholder="Identifiant" placeholderTextColor={colors.muted} autoCapitalize="none" autoCorrect={false} style={[ui.input, s.input]} />
+              <TextInput value={password} onChangeText={setPassword} placeholder="Mot de passe" placeholderTextColor={colors.muted} secureTextEntry onSubmitEditing={legacy} style={[ui.input, s.input]} />
+              {error && <Text style={s.error}>⚠ {error}</Text>}
+              <Button label={busy ? "…" : "Continuer"} disabled={busy || !username || !password} onPress={legacy} />
+              <Pressable onPress={() => (setStep("email"), setError(null))} hitSlop={6}>
+                <Text style={s.link}>‹ Retour à la connexion par e-mail</Text>
+              </Pressable>
+            </>
+          )}
         </FadeIn>
       </ScrollView>
     </KeyboardAvoidingView>
@@ -115,10 +190,9 @@ const s = StyleSheet.create({
   title: { color: colors.text, fontSize: 30, fontWeight: "900", textAlign: "center", letterSpacing: 0.5 },
   subtitle: { color: colors.muted, fontSize: 14.5, textAlign: "center", marginTop: 4 },
   card: { width: "100%", maxWidth: 400, gap: 14, padding: 18, borderRadius: 22, backgroundColor: colors.panel, borderWidth: 1, borderColor: colors.line },
-  tabs: { flexDirection: "row", backgroundColor: colors.bg, borderRadius: 999, padding: 4 },
-  tab: { flex: 1, paddingVertical: 9, borderRadius: 999, alignItems: "center" },
-  tabOn: { backgroundColor: colors.accent },
-  tabText: { color: colors.textSoft, fontWeight: "700", fontSize: 14 },
+  cardTitle: { color: colors.text, fontSize: 18, fontWeight: "800" },
   input: { fontSize: 16, paddingVertical: 11 },
   error: { color: colors.danger, fontSize: 14, textAlign: "center" },
+  link: { color: colors.link, fontWeight: "600", fontSize: 14, textAlign: "center" },
+  devNote: { color: colors.accent, fontSize: 12.5, backgroundColor: "#2a2216", padding: 10, borderRadius: 10 },
 });
