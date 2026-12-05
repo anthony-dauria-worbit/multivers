@@ -15,7 +15,32 @@ interface ProfileData {
   universes: Record<string, UniverseState>;
 }
 
-fs.mkdirSync(path.join(DATA_DIR, "profiles"), { recursive: true });
+// Crée un dossier de données ; en cas de refus, explique précisément le problème de droits dans le journal.
+export function ensureDataDir(dir: string) {
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.accessSync(dir, fs.constants.W_OK);
+  } catch (e) {
+    const err = e as NodeJS.ErrnoException;
+    let ancestor = dir;
+    while (!fs.existsSync(ancestor) && path.dirname(ancestor) !== ancestor) ancestor = path.dirname(ancestor);
+    let owner = "inconnu";
+    try {
+      const st = fs.statSync(ancestor);
+      owner = `propriétaire uid=${st.uid} gid=${st.gid}, droits ${(st.mode & 0o777).toString(8)}`;
+    } catch {
+      /* ignore */
+    }
+    throw new Error(
+      `${err.code ?? "Erreur"} : impossible d'écrire dans ${dir}. ` +
+        `L'application tourne sous uid=${process.getuid?.() ?? "?"} gid=${process.getgid?.() ?? "?"} ; ` +
+        `dossier existant le plus proche : ${ancestor} (${owner}). ` +
+        `Vérifie que DATA_DIR appartient au même utilisateur que l'application (voir DEPLOY-PLESK.md, Dépannage).`,
+    );
+  }
+}
+
+ensureDataDir(path.join(DATA_DIR, "profiles"));
 
 export const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
 

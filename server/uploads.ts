@@ -2,10 +2,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import { GenerationError } from "./errors";
-import { DATA_DIR, uid } from "./store";
+import { DATA_DIR, ensureDataDir, uid } from "./store";
 
 export const UPLOADS_DIR = path.join(DATA_DIR, "uploads");
-fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+ensureDataDir(UPLOADS_DIR);
 
 const TYPES: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif" };
 const MAX_BYTES = 8 * 1024 * 1024;

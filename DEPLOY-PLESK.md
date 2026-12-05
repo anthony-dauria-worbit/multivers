@@ -33,7 +33,7 @@ GitHub (push sur main) ──▶ webhook Plesk ─▶ git pull + actions ─▶ 
 3. **Node.js** (Websites & Domains → le domaine → **Node.js**) :
    - version de Node.js : **22** ;
    - racine de l'application (Application root) : `/multivers.worbit.app` ;
-   - racine du document (Document root) : `/multivers.worbit.app/mobile/dist` si le serveur sert aussi l'interface, sinon `/multivers.worbit.app/dist-server` ;
+   - racine du document (Document root) : **`/multivers.worbit.app/dist-server`** (jamais la racine de l'application : le code et les données y seraient exposés) ;
    - fichier de démarrage (Application startup file) : **`app.cjs`** ;
    - mode : **production**.
 4. **Un seul processus, toujours actif** (Apache & nginx Settings → **Additional nginx directives**) :
@@ -49,8 +49,9 @@ Crée le fichier `.env` **à la main sur le serveur**, à la racine de l'applica
 ```ini
 NODE_ENV=production
 TRUST_PROXY=loopback
-# Données hors du dossier de déploiement (comptes, personas, conversations, images)
-DATA_DIR=/var/www/vhosts/worbit.app/multivers-data
+# Données dans le dossier de l'application, hors de la racine du document (dist-server) :
+# jamais servies par le web, ignorées par Git, et accessibles en écriture par l'application.
+DATA_DIR=/var/www/vhosts/worbit.app/multivers.worbit.app/data
 # Interface sur GitHub Pages
 ALLOWED_ORIGINS=https://anthony-dauria-worbit.github.io
 SIGNUP_CODE=un-code-secret
@@ -68,7 +69,9 @@ SMTP_PASSWORD='mot-de-passe'          # entre guillemets simples s'il contient #
 MAIL_FROM=Multivers <no-reply@onewallet.fr>
 ```
 
-Puis : `chmod 600 .env` et crée le dossier `DATA_DIR`, accessible en écriture par l'utilisateur système du domaine.
+Puis : `chmod 600 .env`. Le dossier `data` est créé automatiquement au premier démarrage.
+
+> ⚠️ Ne place pas `DATA_DIR` directement dans `/var/www/vhosts/worbit.app/` : ce dossier dépend de l'abonnement principal, et l'application n'a pas le droit d'y écrire (`EACCES: permission denied`).
 
 ## 4. Additional deploy actions
 
@@ -94,6 +97,7 @@ Suis l'exécution dans l'onglet **Actions** du dépôt, puis vérifie `https://m
 ## Dépannage
 
 - **`nodenv: command not found`** avant les commandes : les actions de déploiement tournent dans un shell restreint. Dans Websites & Domains → le domaine → Hosting & DNS → **Hosting**, choisis l'accès SSH **`/bin/bash`** au lieu d'un shell chrooté. Avec CloudLinux CageFS, le souci peut venir de l'environnement Node.js Toolkit de Plesk et nécessiter une correction côté serveur.
+- **`EACCES: permission denied, mkdir …/data`** : `DATA_DIR` pointe vers un dossier où l'application ne peut pas écrire ; utilise `/var/www/vhosts/worbit.app/multivers.worbit.app/data`.
 - **Erreur 502 / application qui ne démarre pas** : consulte les journaux (onglet Node.js → logs, ou `/var/www/vhosts/worbit.app/logs/`). Vérifie que `dist-server/index.mjs` existe (l'action `npm run build:server` a réussi) et que `.env` est présent.
 - **Codes de connexion non reçus** : vérifie les variables `SMTP_*` (mot de passe entre guillemets s'il commence par `#`) et regarde les journaux à la recherche de `[mail]`.
 - **Appels bloqués depuis GitHub Pages** : `ALLOWED_ORIGINS` doit contenir exactement l'origine de la page (`https://anthony-dauria-worbit.github.io`, sans chemin).
