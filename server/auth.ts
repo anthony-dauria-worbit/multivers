@@ -8,6 +8,7 @@ import path from "node:path";
 import type { NextFunction, Request, Response } from "express";
 import type { Account, AuthTokens } from "../shared/types";
 import { GenerationError } from "./errors";
+import { consumeInvite, findValidInvite } from "./invites";
 import { sendLoginCode } from "./mailer";
 import { DATA_DIR, uid } from "./store";
 
@@ -220,11 +221,13 @@ export function verifyLoginCode(
   const email = normalizeEmail(body.email);
   throttle(`verify:ip:${ip}`, 30, 600_000, "Trop de tentatives. Réessaie dans quelques minutes.");
   let acc = accounts.find((a) => a.email === email);
-  // Nouveau compte : code d'invitation éventuel vérifié AVANT de consommer le code.
-  if (!acc && process.env.SIGNUP_CODE) {
-    const given = typeof body.inviteCode === "string" ? body.inviteCode.trim() : "";
+  // Nouveau compte : invitation vérifiée AVANT de consommer le code de connexion.
+  // Accepté : le SIGNUP_CODE général, ou un lien d'invitation personnel (à usage unique).
+  const given = typeof body.inviteCode === "string" ? body.inviteCode.trim() : "";
+  const personalInvite = !acc && given ? findValidInvite(given) : undefined;
+  if (!acc && process.env.SIGNUP_CODE && !personalInvite) {
     if (!crypto.timingSafeEqual(Buffer.from(sha256(given)), Buffer.from(sha256(process.env.SIGNUP_CODE)))) {
-      throw new GenerationError("Nouveau compte : code d'invitation requis ou incorrect.", 403);
+      throw new GenerationError("Nouveau compte : code d'invitation requis ou incorrect (ou lien d'invitation expiré).", 403);
     }
   }
   consumeCode(email, body.code, "login");
@@ -238,6 +241,7 @@ export function verifyLoginCode(
     acc = { id: uid(), email, username, displayName, createdAt: Date.now() };
     accounts = [...accounts, acc];
     saveAccounts();
+    if (personalInvite) consumeInvite(given, email);
   }
   return { ...newSession(acc.id), account: publicAccount(acc), isNew, isFirst };
 }
@@ -290,6 +294,10 @@ export function logout(accessToken: string | undefined) {
   const h = sha256(accessToken);
   sessions = sessions.filter((s) => s.accessHash !== h);
   saveSessions();
+}
+
+export function listAccounts(): Account[] {
+  return accounts.map(publicAccount);
 }
 
 export function getAccount(id: string): Account | undefined {

@@ -91,6 +91,17 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   return data as T;
 }
 
+export interface InviteInfo {
+  id: string;
+  hint: string;
+  label: string;
+  createdAt: number;
+  expiresAt: number;
+  usedBy?: string;
+  usedAt?: number;
+  revoked?: boolean;
+}
+
 export interface AuthResponse extends AuthTokens {
   account: Account;
   personas: ProfileSummary[];
@@ -119,7 +130,12 @@ export const api = {
   legacyLogin: (b: { username: string; password: string }) => request<AuthResponse>("POST", "/auth/legacy-login", b),
   linkEmailRequest: (email: string) => request<{ sent: boolean }>("POST", "/auth/link-email/request", { email }),
   linkEmailVerify: (email: string, code: string) => request<AuthResponse>("POST", "/auth/link-email/verify", { email, code }),
-  me: () => request<{ account: Account; personas: ProfileSummary[] }>("GET", "/auth/me"),
+  me: () => request<{ account: Account; personas: ProfileSummary[]; isAdmin?: boolean }>("GET", "/auth/me"),
+  // Invitations (liens à usage unique, administrateur uniquement)
+  invites: () => request<InviteInfo[]>("GET", "/invites"),
+  createInvite: (label: string) => request<{ code: string; invite: InviteInfo }>("POST", "/invites", { label }),
+  revokeInvite: (id: string) => request<unknown>("DELETE", `/invites/${id}`),
+  checkInvite: (code: string) => request<{ valid: boolean; invitedBy: string | null }>("GET", `/invite-check?code=${encodeURIComponent(code)}`),
   logout: () => request<unknown>("POST", "/auth/logout"),
 
   profiles: () => request<ProfileSummary[]>("GET", "/personas"),

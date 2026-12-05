@@ -16,6 +16,7 @@ const KEY_UNIVERSE = "multivers.universeId";
 interface Store {
   ready: boolean;
   account: Account | null; // compte connecté
+  isAdmin: boolean; // peut créer des invitations
   profiles: ProfileSummary[]; // personas du compte
   universes: UniverseMeta[];
   profileId: string | null;
@@ -40,6 +41,7 @@ interface Store {
 export const useStore = create<Store>((set, get) => ({
   ready: false,
   account: null,
+  isAdmin: false,
   profiles: [],
   universes: [],
   profileId: null,
@@ -64,7 +66,7 @@ export const useStore = create<Store>((set, get) => ({
         if (t.accessExpiresAt - Date.now() < 60_000) await refreshSession();
         const me = await api.me();
         const valid = pid && me.personas.some((p) => p.id === pid) ? pid : null;
-        set({ account: me.account, profiles: me.personas, profileId: valid });
+        set({ account: me.account, profiles: me.personas, profileId: valid, isAdmin: !!me.isAdmin });
         if (valid && me.account.email) await get().refresh();
       }
     } catch (e) {
@@ -79,6 +81,7 @@ export const useStore = create<Store>((set, get) => ({
     setTokens(t);
     await AsyncStorage.setItem(KEY_TOKENS, JSON.stringify(t));
     set({ account: r.account, profiles: r.personas, profileId: null, data: null });
+    api.me().then((m) => set({ isAdmin: !!m.isAdmin })).catch(() => {});
     if (r.claimed) get().showToast(`${r.claimed} persona${r.claimed > 1 ? "s" : ""} existante${r.claimed > 1 ? "s" : ""} rattachée${r.claimed > 1 ? "s" : ""} à ton compte`, "success");
   },
 
@@ -86,7 +89,7 @@ export const useStore = create<Store>((set, get) => ({
     if (get().account) await api.logout().catch(() => {});
     setTokens(null);
     await AsyncStorage.multiRemove([KEY_TOKENS, KEY_PROFILE]);
-    set({ account: null, profiles: [], profileId: null, data: null });
+    set({ account: null, profiles: [], profileId: null, data: null, isAdmin: false });
   },
 
   loadProfiles: async () => {

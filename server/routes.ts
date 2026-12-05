@@ -38,6 +38,7 @@ import {
   bearer,
   getAccount,
   inviteRequired,
+  listAccounts,
   legacyLogin,
   logout,
   refresh,
@@ -48,6 +49,7 @@ import {
   verifyLinkCode,
   verifyLoginCode,
 } from "./auth";
+import { createInvite, findValidInvite, isAdmin, listInvites, revokeInvite, type Invite } from "./invites";
 import { mailConfigured } from "./mailer";
 import { assertOwner, claimOrphans, createProfile, deleteProfile, listProfiles, mutate, resetUniverse, uid, updateProfile } from "./store";
 
@@ -79,6 +81,19 @@ const avatarValue = (v: unknown, fallback: string) => {
 const ip = (req: Request) => req.ip ?? "?";
 
 api.get("/auth/config", h(() => ({ inviteRequired: inviteRequired(), emailConfigured: mailConfigured() })));
+
+// Vérifie un lien d'invitation (écran de connexion) : valable ou non, et qui invite.
+const inviteChecks = new Map<string, number[]>();
+api.get("/invite-check", (req, res) => {
+  const key = ip(req);
+  const now = Date.now();
+  const hits = (inviteChecks.get(key) ?? []).filter((t) => now - t < 600_000);
+  if (hits.length >= 30) return void res.status(429).json({ error: "Trop de vérifications." });
+  inviteChecks.set(key, [...hits, now]);
+  const inv = findValidInvite(req.query.code);
+  const by = inv ? getAccount(inv.createdBy) : undefined;
+  res.json({ valid: !!inv, invitedBy: by?.displayName ?? null });
+});
 
 // Envoi d'un code de connexion par e-mail.
 api.post("/auth/request-code", async (req, res) => {
@@ -122,13 +137,48 @@ api.post("/auth/signup", (_req, res) => void res.status(410).json({ error: "La c
 api.post("/auth/login", (_req, res) => void res.status(410).json({ error: "La connexion se fait désormais par e-mail, avec un code à usage unique." }));
 
 // Tout le reste exige une session valide.
-api.use(["/auth/me", "/auth/logout", "/auth/link-email", "/auth/profile", "/personas", "/uploads", "/assist", "/stories"], requireAuth);
+api.use(["/auth/me", "/auth/logout", "/auth/link-email", "/auth/profile", "/personas", "/uploads", "/assist", "/stories", "/invites"], requireAuth);
 
 const accountOf = (res: Response) => String(res.locals.accountId);
 
 api.get("/auth/me", (_req, res) => {
   const accountId = accountOf(res);
-  res.json({ account: getAccount(accountId), personas: listProfiles(accountId) });
+  const account = getAccount(accountId);
+  res.json({ account, personas: listProfiles(accountId), isAdmin: isAdmin(account, listAccounts()) });
+});
+
+// ---------- Invitations (liens à usage unique, réservés aux administrateurs) ----------
+
+const requireAdmin = (res: Response) => {
+  if (!isAdmin(getAccount(accountOf(res)), listAccounts())) throw new GenerationError("Seul l'administrateur peut créer des invitations.", 403);
+};
+const publicInvite = ({ codeHash: _h, ...i }: Invite) => i;
+
+api.get("/invites", (_req, res) => {
+  try {
+    requireAdmin(res);
+    res.json(listInvites(accountOf(res)).map(publicInvite));
+  } catch (e) {
+    fail(res, e);
+  }
+});
+api.post("/invites", (req, res) => {
+  try {
+    requireAdmin(res);
+    const r = createInvite(accountOf(res), req.body?.label);
+    res.json({ code: r.code, invite: publicInvite(r.invite) });
+  } catch (e) {
+    fail(res, e);
+  }
+});
+api.delete("/invites/:id", (req, res) => {
+  try {
+    requireAdmin(res);
+    revokeInvite(accountOf(res), String(req.params.id));
+    res.json({ ok: true });
+  } catch (e) {
+    fail(res, e);
+  }
 });
 api.post("/auth/logout", (req, res) => {
   logout(bearer(req));

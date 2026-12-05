@@ -1,4 +1,4 @@
-import { router } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -15,11 +15,14 @@ const RESEND_DELAY = 45;
 // Connexion sans mot de passe : e-mail → code à usage unique reçu par e-mail.
 export default function Login() {
   const insets = useSafeAreaInsets();
+  // Lien d'invitation : …/login?invite=XXXX-XXXX-XXXX → code pré-rempli.
+  const params = useLocalSearchParams<{ invite?: string }>();
+  const [invitation, setInvitation] = useState<{ valid: boolean; invitedBy: string | null } | null>(null);
   const startSession = useStore((s) => s.startSession);
   const [step, setStep] = useState<"email" | "code" | "legacy">("email");
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
-  const [inviteCode, setInviteCode] = useState("");
+  const [inviteCode, setInviteCode] = useState(typeof params.invite === "string" ? params.invite : "");
   const [inviteRequired, setInviteRequired] = useState(false);
   const [emailConfigured, setEmailConfigured] = useState(true);
   const [username, setUsername] = useState("");
@@ -37,6 +40,13 @@ export default function Login() {
       })
       .catch(() => {});
   }, []);
+  useEffect(() => {
+    if (typeof params.invite !== "string" || !params.invite) return;
+    api
+      .checkInvite(params.invite)
+      .then(setInvitation)
+      .catch(() => {});
+  }, [params.invite]);
   useEffect(() => {
     if (cooldown <= 0) return;
     const t = setTimeout(() => setCooldown((c) => c - 1), 1000);
@@ -109,6 +119,15 @@ export default function Login() {
         <FadeIn key={step} delay={60} style={s.card}>
           {step === "email" && (
             <>
+              {invitation &&
+                (invitation.valid ? (
+                  <View style={s.invited}>
+                    <Text style={{ color: colors.repost, fontWeight: "800" }}>✓ Tu es invité·e{invitation.invitedBy ? ` par ${invitation.invitedBy}` : ""}</Text>
+                    <Text style={ui.muted}>Saisis ton e-mail pour créer ton compte.</Text>
+                  </View>
+                ) : (
+                  <Text style={s.error}>⚠ Ce lien d’invitation est expiré ou a déjà été utilisé. Demande-en un nouveau.</Text>
+                ))}
               <Text style={s.cardTitle}>Connexion ou inscription</Text>
               <Text style={ui.muted}>Pas de mot de passe : on t’envoie un code à usage unique par e-mail.</Text>
               <View style={{ gap: 6 }}>
@@ -128,7 +147,7 @@ export default function Login() {
                   style={[ui.input, s.input]}
                 />
               </View>
-              {inviteRequired && (
+              {inviteRequired && !invitation?.valid && (
                 <View style={{ gap: 6 }}>
                   <Text style={ui.fieldLabel}>Code d’invitation (nouveau compte uniquement)</Text>
                   <TextInput value={inviteCode} onChangeText={setInviteCode} placeholder="Demande-le à l’administrateur" placeholderTextColor={colors.muted} autoCapitalize="none" style={[ui.input, s.input]} />
@@ -194,5 +213,6 @@ const s = StyleSheet.create({
   input: { fontSize: 16, paddingVertical: 11 },
   error: { color: colors.danger, fontSize: 14, textAlign: "center" },
   link: { color: colors.link, fontWeight: "600", fontSize: 14, textAlign: "center" },
+  invited: { gap: 4, padding: 12, borderRadius: 12, backgroundColor: "rgba(63,191,138,0.1)", borderWidth: 1, borderColor: colors.repost },
   devNote: { color: colors.accent, fontSize: 12.5, backgroundColor: "#2a2216", padding: 10, borderRadius: 10 },
 });

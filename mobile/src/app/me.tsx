@@ -26,6 +26,7 @@ export default function Me() {
   const profile = useStore((s) => s.profiles.find((p) => p.id === s.profileId));
   const account = useStore((s) => s.account);
   const logout = useStore((s) => s.logout);
+  const isAdmin = useStore((s) => s.isAdmin);
   if (!data) return <Shell>{null}</Shell>;
   const p = data.state.persona;
   const posts = data.state.posts.filter((x) => x.author.type === "me");
@@ -65,6 +66,7 @@ export default function Me() {
             )}
             <Link icon="brain" label="Mémoire des personnages" hint={`${facts} souvenir${facts > 1 ? "s" : ""} retenu${facts > 1 ? "s" : ""} automatiquement`} onPress={() => router.push("/memory")} />
             <Link icon="settings" label="Réglages de l'univers" hint="Profil, situation de l'histoire, personnages" onPress={() => router.push("/settings")} />
+            {isAdmin && <Link icon="plus" label="Inviter quelqu'un" hint="Lien personnel, à usage unique" onPress={() => router.push("/invites")} />}
             <Link icon="swap" label="Changer de persona" hint={profile ? `Persona actuelle : ${profile.name}` : undefined} onPress={() => router.push("/profiles")} />
             <Link
               icon="user"
