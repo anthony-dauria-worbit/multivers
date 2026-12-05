@@ -49,9 +49,9 @@ Crée le fichier `.env` **à la main sur le serveur**, à la racine de l'applica
 ```ini
 NODE_ENV=production
 TRUST_PROXY=loopback
-# Données dans le dossier de l'application, hors de la racine du document (dist-server) :
-# jamais servies par le web, ignorées par Git, et accessibles en écriture par l'application.
-DATA_DIR=/var/www/vhosts/worbit.app/multivers.worbit.app/data
+# Données : ne PAS définir DATA_DIR. Par défaut, elles vont dans « data » à côté du code de
+# l'application : bon propriétaire garanti, hors de la racine du document (dist-server),
+# ignoré par Git.
 # Interface sur GitHub Pages
 ALLOWED_ORIGINS=https://anthony-dauria-worbit.github.io
 SIGNUP_CODE=un-code-secret
@@ -71,7 +71,7 @@ MAIL_FROM=Multivers <no-reply@onewallet.fr>
 
 Puis : `chmod 600 .env`. Le dossier `data` est créé automatiquement au premier démarrage.
 
-> ⚠️ Ne place pas `DATA_DIR` directement dans `/var/www/vhosts/worbit.app/` : ce dossier dépend de l'abonnement principal, et l'application n'a pas le droit d'y écrire (`EACCES: permission denied`).
+> ⚠️ N'indique pas de chemin absolu dans `DATA_DIR` : le chemin vu par l'application (abonnement Plesk, isolation CageFS) peut différer de celui affiché dans le Gestionnaire de fichiers, ce qui provoque `EACCES: permission denied`.
 
 ## 4. Additional deploy actions
 
@@ -97,7 +97,7 @@ Suis l'exécution dans l'onglet **Actions** du dépôt, puis vérifie `https://m
 ## Dépannage
 
 - **`nodenv: command not found`** avant les commandes : les actions de déploiement tournent dans un shell restreint. Dans Websites & Domains → le domaine → Hosting & DNS → **Hosting**, choisis l'accès SSH **`/bin/bash`** au lieu d'un shell chrooté. Avec CloudLinux CageFS, le souci peut venir de l'environnement Node.js Toolkit de Plesk et nécessiter une correction côté serveur.
-- **`EACCES: permission denied, mkdir …/data`** : `DATA_DIR` pointe vers un dossier où l'application ne peut pas écrire ; utilise `/var/www/vhosts/worbit.app/multivers.worbit.app/data`.
+- **`EACCES … impossible d'écrire dans …`** : retire la ligne `DATA_DIR` du `.env` (les données iront dans `data` à côté du code), supprime un éventuel dossier `data` créé à la main, puis **Restart App**. Le message indique l'utilisateur du processus et le propriétaire du dossier.
 - **Erreur 502 / application qui ne démarre pas** : consulte les journaux (onglet Node.js → logs, ou `/var/www/vhosts/worbit.app/logs/`). Vérifie que `dist-server/index.mjs` existe (l'action `npm run build:server` a réussi) et que `.env` est présent.
 - **Codes de connexion non reçus** : vérifie les variables `SMTP_*` (mot de passe entre guillemets s'il commence par `#`) et regarde les journaux à la recherche de `[mail]`.
 - **Appels bloqués depuis GitHub Pages** : `ALLOWED_ORIGINS` doit contenir exactement l'origine de la page (`https://anthony-dauria-worbit.github.io`, sans chemin).
