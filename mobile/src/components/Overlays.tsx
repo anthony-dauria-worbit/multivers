@@ -45,7 +45,7 @@ export function Toast() {
 
 interface Notice {
   key: string;
-  convId: string;
+  href: string;
   title: string;
   text: string;
   avatar: string;
@@ -58,7 +58,10 @@ export function MessageNotice() {
   const now = useClock();
   const path = usePathname();
   const data = useStore((s) => s.data);
+  const direct = useStore((s) => s.direct);
+  const profileId = useStore((s) => s.profileId);
   const seen = useRef<Set<string> | null>(null);
+  const seenDirect = useRef<Set<string> | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [visible, setVisible] = useState(false);
   const v = useSlide(visible);
@@ -81,7 +84,7 @@ export function MessageNotice() {
     if (!author) return;
     setNotice({
       key: m.id,
-      convId: c.id,
+      href: `/chat/${c.id}`,
       title: c.isGroup ? `${shortName(author)} · ${c.title}` : author.name,
       text: m.text,
       avatar: author.avatar,
@@ -90,6 +93,23 @@ export function MessageNotice() {
     setVisible(true);
     haptic.light();
   }, [data, now, path]);
+
+  // Messages des autres joueurs.
+  useEffect(() => {
+    const incoming = direct.filter((t) => t.last && t.unread > 0 && t.last.from !== profileId);
+    if (!seenDirect.current) {
+      seenDirect.current = new Set(incoming.map((t) => t.last!.id));
+      return;
+    }
+    const fresh = incoming.filter((t) => !seenDirect.current!.has(t.last!.id) && path !== `/dm/${t.id}`);
+    incoming.forEach((t) => seenDirect.current!.add(t.last!.id));
+    const t = fresh[0];
+    const who = t?.members[0];
+    if (!t || !who) return;
+    setNotice({ key: t.last!.id, href: `/dm/${t.id}`, title: `👤 ${who.name}`, text: t.last!.text, avatar: who.avatar, color: who.color });
+    setVisible(true);
+    haptic.light();
+  }, [direct, path, profileId]);
 
   useEffect(() => {
     if (!visible) return;
@@ -107,7 +127,7 @@ export function MessageNotice() {
         style={styles.noticeInner}
         onPress={() => {
           setVisible(false);
-          router.push(`/chat/${notice.convId}`);
+          router.push(notice.href as never);
         }}
       >
         <Avatar info={notice} size={38} />

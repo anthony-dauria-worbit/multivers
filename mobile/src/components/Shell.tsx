@@ -49,7 +49,9 @@ function TabBar() {
   const insets = useSafeAreaInsets();
   const path = usePathname();
   const now = useClock();
-  const unread = useStore((s) => s.data?.state.conversations.reduce((n, c) => n + unreadCount(c, now), 0) ?? 0);
+  const unreadAi = useStore((s) => s.data?.state.conversations.reduce((n, c) => n + unreadCount(c, now), 0) ?? 0);
+  const unreadPlayers = useStore((s) => s.direct.reduce((n, t) => n + t.unread, 0));
+  const unread = unreadAi + unreadPlayers;
   const [width, setWidth] = useState(0);
   const index = Math.max(0, TABS.findIndex((t) => t.path === path));
   const x = useState(() => new Animated.Value(index))[0];

@@ -1,6 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { create } from "zustand";
-import type { Account, Character, ProfileSummary, StateResponse } from "../../../shared/types";
+import type { Account, Character, ProfileSummary, StateResponse, DirectThreadSummary } from "../../../shared/types";
 import { api, ApiError, onTokensChange, refreshSession, setTokens, type AuthResponse, type UniverseMeta } from "./api";
 
 // L'état vit sur le serveur ; l'application en garde une copie qu'elle rafraîchit régulièrement.
@@ -22,6 +22,7 @@ interface Store {
   profileId: string | null;
   universeId: string;
   data: StateResponse | null;
+  direct: DirectThreadSummary[]; // conversations avec les autres joueurs
   offset: number; // heure serveur - heure locale
   toast?: { msg: string; kind: ToastKind; id: number };
 
@@ -47,6 +48,7 @@ export const useStore = create<Store>((set, get) => ({
   profileId: null,
   universeId: "harry-potter",
   data: null,
+  direct: [],
   offset: 0,
 
   init: async () => {
@@ -89,7 +91,7 @@ export const useStore = create<Store>((set, get) => ({
     if (get().account) await api.logout().catch(() => {});
     setTokens(null);
     await AsyncStorage.multiRemove([KEY_TOKENS, KEY_PROFILE]);
-    set({ account: null, profiles: [], profileId: null, data: null, isAdmin: false });
+    set({ account: null, profiles: [], profileId: null, data: null, direct: [], isAdmin: false });
   },
 
   loadProfiles: async () => {
@@ -101,7 +103,7 @@ export const useStore = create<Store>((set, get) => ({
   },
 
   selectProfile: async (id) => {
-    set({ profileId: id, data: null });
+    set({ profileId: id, data: null, direct: [] });
     if (id) {
       await AsyncStorage.setItem(KEY_PROFILE, id);
       await get().refresh();
@@ -111,7 +113,7 @@ export const useStore = create<Store>((set, get) => ({
   },
 
   setUniverse: async (id) => {
-    set({ universeId: id, data: null });
+    set({ universeId: id, data: null, direct: [] });
     await AsyncStorage.setItem(KEY_UNIVERSE, id);
     await get().refresh();
   },
@@ -120,8 +122,8 @@ export const useStore = create<Store>((set, get) => ({
     const { profileId, universeId } = get();
     if (!profileId) return;
     try {
-      const data = await api.state(profileId, universeId);
-      if (get().profileId === profileId) set({ data, offset: data.now - Date.now() });
+      const [data, direct] = await Promise.all([api.state(profileId, universeId), api.directList(profileId, universeId).catch(() => null)]);
+      if (get().profileId === profileId) set({ data, offset: data.now - Date.now(), ...(direct ? { direct } : {}) });
     } catch (e) {
       if (e instanceof ApiError && e.status === 404) await get().selectProfile(null);
     }

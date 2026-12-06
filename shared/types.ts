@@ -254,3 +254,50 @@ export function isImageAvatar(avatar: string | undefined): boolean {
 export function shortName(c: { name: string; shortName?: string }): string {
   return c.shortName || c.name.split(" ")[0];
 }
+
+// ---------- Messages entre joueurs (persona à persona, comptes différents) ----------
+
+// Identité publique d'une persona dans un univers (annuaire, conversations) : jamais l'e-mail.
+export interface PublicPersona {
+  id: string;
+  name: string;
+  avatar: string;
+  color: string;
+  handle: string;
+  description: string;
+  role: string;
+  extra: Record<string, string>; // maison, statut…
+  deleted?: boolean;
+}
+
+export interface DirectMessage {
+  id: string;
+  from: string; // id de la persona qui écrit
+  text: string;
+  createdAt: number;
+}
+
+export interface DirectThread {
+  id: string;
+  universeId: string;
+  memberIds: string[]; // personas (2 pour une conversation privée)
+  messages: DirectMessage[];
+  lastReadAt: Record<string, number>; // par persona
+  hiddenFor?: string[]; // personas qui ont « supprimé » la conversation chez elles
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface DirectThreadSummary {
+  id: string;
+  universeId: string;
+  members: PublicPersona[]; // les autres membres
+  last: DirectMessage | null;
+  unread: number;
+  updatedAt: number;
+}
+
+export interface DirectEntry extends DirectThreadSummary {
+  messages: DirectMessage[];
+  seenAt: number; // l'autre a lu jusqu'à cette date
+}

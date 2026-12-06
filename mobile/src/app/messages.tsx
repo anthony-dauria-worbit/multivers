@@ -1,13 +1,13 @@
 import { router } from "expo-router";
 import { useState } from "react";
 import { FlatList, Pressable, StyleSheet, Text, View } from "react-native";
-import type { Conversation } from "../../../shared/types";
+import type { Conversation, DirectThreadSummary } from "../../../shared/types";
 import { Shell } from "../components/Shell";
 import { GroupAvatar } from "../components/GroupAvatar";
 import { FadeIn, TypingDots } from "../components/motion";
 import { api } from "../lib/api";
 import { haptic } from "../lib/haptics";
-import { Button, Empty, Icon, TopBar, Verified, styles as ui } from "../components/ui";
+import { Avatar, Button, Empty, Icon, TopBar, Verified, styles as ui } from "../components/ui";
 import { useClock } from "../lib/clock";
 import { confirm, timeAgo, unreadCount, shortName } from "../lib/format";
 import { useCharacters, useStore } from "../lib/store";
@@ -75,10 +75,52 @@ function Row({ conv, editing }: { conv: Conversation; editing: boolean }) {
   );
 }
 
+// Conversation avec un autre joueur (persona d'un autre compte).
+function PlayerRow({ t }: { t: DirectThreadSummary }) {
+  const now = useClock();
+  const profileId = useStore((s) => s.profileId);
+  const other = t.members[0];
+  if (!other) return null;
+  const preview = t.last ? `${t.last.from === profileId ? "Vous : " : ""}${t.last.text}` : "Nouvelle conversation";
+  return (
+    <Pressable style={({ pressed }) => [s.row, pressed && { backgroundColor: "rgba(255,255,255,0.03)" }]} onPress={() => router.push(`/dm/${t.id}`)}>
+      <View>
+        <Avatar info={other} size={48} />
+        <View style={s.player}>
+          <Text style={{ fontSize: 10 }}>👤</Text>
+        </View>
+      </View>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <View style={[ui.row, { gap: 4 }]}>
+          <Text style={ui.name} numberOfLines={1}>
+            {other.name}
+          </Text>
+          <Text style={s.tag}>joueur</Text>
+          {t.last && <Text style={ui.handle}>· {timeAgo(t.last.createdAt, now)}</Text>}
+        </View>
+        <Text style={[s.preview, t.unread > 0 && { color: colors.text, fontWeight: "600" }]} numberOfLines={1}>
+          {preview}
+        </Text>
+      </View>
+      {t.unread > 0 && (
+        <View style={s.badge}>
+          <Text style={s.badgeText}>{t.unread}</Text>
+        </View>
+      )}
+    </Pressable>
+  );
+}
+
+type Item = { kind: "ai"; conv: Conversation; at: number } | { kind: "player"; t: DirectThreadSummary; at: number };
+
 export default function Messages() {
   const convs = useStore((s) => s.data?.state.conversations) ?? [];
+  const direct = useStore((s) => s.direct);
   const [editing, setEditing] = useState(false);
-  const sorted = [...convs].sort((a, b) => b.updatedAt - a.updatedAt);
+  const sorted: Item[] = [
+    ...convs.map((conv) => ({ kind: "ai" as const, conv, at: conv.updatedAt })),
+    ...direct.map((t) => ({ kind: "player" as const, t, at: t.updatedAt })),
+  ].sort((a, b) => b.at - a.at);
   return (
     <Shell>
       <TopBar
@@ -95,12 +137,15 @@ export default function Messages() {
       <FlatList
         style={ui.screen}
         data={sorted}
-        keyExtractor={(c) => c.id}
-        renderItem={({ item }) => <Row conv={item} editing={editing} />}
+        keyExtractor={(it) => (it.kind === "ai" ? it.conv.id : `p-${it.t.id}`)}
+        renderItem={({ item }) => (item.kind === "ai" ? <Row conv={item.conv} editing={editing} /> : <PlayerRow t={item.t} />)}
         ListHeaderComponent={
-          <View style={[ui.row, ui.sep, { gap: 8, padding: 12 }]}>
-            <Button style={{ flex: 1 }} icon="mail" label="Nouveau message" onPress={() => router.push("/new-chat")} />
-            <Button style={{ flex: 1 }} variant="ghost" icon="group" label="Nouveau groupe" onPress={() => router.push({ pathname: "/new-chat", params: { group: "1" } })} />
+          <View style={[ui.sep, { gap: 8, padding: 12 }]}>
+            <View style={[ui.row, { gap: 8 }]}>
+              <Button style={{ flex: 1 }} icon="mail" label="Nouveau message" onPress={() => router.push("/new-chat")} />
+              <Button style={{ flex: 1 }} variant="ghost" icon="group" label="Nouveau groupe" onPress={() => router.push({ pathname: "/new-chat", params: { group: "1" } })} />
+            </View>
+            <Button variant="ghost" icon="user" label="Écrire à un joueur (annuaire)" onPress={() => router.push("/directory")} />
           </View>
         }
         ListEmptyComponent={<Empty emoji="🦉" text="Aucune conversation. Écris à un personnage, ou crée un groupe pour discuter avec plusieurs d'entre eux." />}
@@ -115,4 +160,6 @@ const s = StyleSheet.create({
   trash: { width: 32, height: 32, borderRadius: 16, backgroundColor: colors.danger, alignItems: "center", justifyContent: "center" },
   badge: { minWidth: 20, height: 20, borderRadius: 10, paddingHorizontal: 6, backgroundColor: colors.accent, alignItems: "center", justifyContent: "center" },
   badgeText: { color: colors.onAccent, fontSize: 12, fontWeight: "800" },
+  player: { position: "absolute", right: -2, bottom: -2, width: 20, height: 20, borderRadius: 10, backgroundColor: colors.panel, borderWidth: 1, borderColor: colors.line, alignItems: "center", justifyContent: "center" },
+  tag: { color: colors.link, fontSize: 11, fontWeight: "700", borderWidth: 1, borderColor: colors.link, borderRadius: 6, paddingHorizontal: 4, overflow: "hidden" },
 });

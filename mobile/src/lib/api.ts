@@ -1,6 +1,6 @@
 import Constants from "expo-constants";
 import { Platform } from "react-native";
-import type { Account, AuthTokens, Character, Persona, PersonaField, ProfileSummary, StateResponse, StoryTemplate } from "../../../shared/types";
+import type { Account, AuthTokens, Character, Persona, PersonaField, ProfileSummary, StateResponse, StoryTemplate, DirectEntry, DirectMessage, DirectThreadSummary, PublicPersona } from "../../../shared/types";
 
 // Adresse du serveur (le Mac qui fait tourner l'IA).
 // - Web servi par le serveur lui-même (PWA) : même origine.
@@ -132,6 +132,14 @@ export interface UniverseMeta {
 const U = (pid: string, uid: string) => `/personas/${pid}/universes/${uid}`;
 
 export const api = {
+  // Messages entre joueurs
+  directory: (pid: string, uid: string) => request<PublicPersona[]>("GET", `${U(pid, uid)}/directory`),
+  directList: (pid: string, uid: string) => request<DirectThreadSummary[]>("GET", `${U(pid, uid)}/direct`),
+  directOpen: (pid: string, uid: string, personaId: string) => request<DirectThreadSummary>("POST", `${U(pid, uid)}/direct`, { personaId }),
+  directGet: (pid: string, uid: string, tid: string, since = 0) => request<DirectEntry>("GET", `${U(pid, uid)}/direct/${tid}?since=${since}`),
+  directSend: (pid: string, uid: string, tid: string, text: string) => request<DirectMessage>("POST", `${U(pid, uid)}/direct/${tid}/messages`, { text }),
+  directRead: (pid: string, uid: string, tid: string) => request<unknown>("POST", `${U(pid, uid)}/direct/${tid}/read`),
+  directHide: (pid: string, uid: string, tid: string) => request<unknown>("DELETE", `${U(pid, uid)}/direct/${tid}`),
   authConfig: () => request<{ inviteRequired: boolean; emailConfigured: boolean }>("GET", "/auth/config"),
   // Connexion par e-mail : code à usage unique
   requestCode: (email: string) => request<{ sent: boolean }>("POST", "/auth/request-code", { email }),

@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { provider } from "./llm";
 import { api } from "./routes";
 import { startAutopilot } from "./autopilot";
+import { flushDirect } from "./direct";
 import { clearPendingFlags, flushAll } from "./store";
 import { UPLOADS_DIR } from "./uploads";
 
@@ -48,6 +49,7 @@ startAutopilot();
 for (const sig of ["SIGINT", "SIGTERM"] as const) {
   process.on(sig, () => {
     flushAll();
+    flushDirect();
     process.exit(0);
   });
 }

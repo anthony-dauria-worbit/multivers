@@ -50,6 +50,7 @@ import {
   verifyLoginCode,
 } from "./auth";
 import { createInvite, findValidInvite, isAdmin, listInvites, revokeInvite, type Invite } from "./invites";
+import { directory, getThread, hideThread, listThreads, markRead, openThread, sendMessage } from "./direct";
 import { mailConfigured } from "./mailer";
 import { assertOwner, claimOrphans, createProfile, deleteProfile, listProfiles, mutate, resetUniverse, uid, updateProfile } from "./store";
 
@@ -305,6 +306,21 @@ api.get(
 
 const U = "/personas/:pid/universes/:uid";
 const ids = (req: Request) => ({ pid: String(req.params.pid), uid: String(req.params.uid) });
+
+// ---------- Messages entre joueurs ----------
+
+const knownUniverse = (req: Request) => {
+  const { pid, uid: universeId } = ids(req);
+  if (!getUniverse(universeId)) throw new GenerationError("Univers inconnu", 404);
+  return { pid, universeId };
+};
+api.get(`${U}/directory`, h((req) => { const { pid, universeId } = knownUniverse(req); return directory(pid, universeId); }));
+api.get(`${U}/direct`, h((req) => { const { pid, universeId } = knownUniverse(req); return listThreads(pid, universeId); }));
+api.post(`${U}/direct`, h((req) => { const { pid, universeId } = knownUniverse(req); return openThread(pid, universeId, req.body?.personaId); }));
+api.get(`${U}/direct/:tid`, h((req) => getThread(ids(req).pid, String(req.params.tid), Number(req.query.since) || 0)));
+api.post(`${U}/direct/:tid/messages`, h((req) => sendMessage(ids(req).pid, String(req.params.tid), req.body?.text)));
+api.post(`${U}/direct/:tid/read`, h((req) => { markRead(ids(req).pid, String(req.params.tid)); return { ok: true }; }));
+api.delete(`${U}/direct/:tid`, h((req) => { hideThread(ids(req).pid, String(req.params.tid)); return { ok: true }; }));
 
 function snapshot(pid: string, universeId: string): StateResponse {
   const ctx = buildCtx(pid, universeId);
