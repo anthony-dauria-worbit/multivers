@@ -6,7 +6,7 @@ import path from "node:path";
 import { z } from "zod";
 import { getUniverse } from "../shared/universes";
 import type { StoryEntry, StoryRole, StoryRun, StoryTemplate } from "../shared/types";
-import { buildCtx, findCharacter, type Ctx } from "./context";
+import { buildCtx, findCharacter, type Ctx, ROLEPLAY_RULES } from "./context";
 import { GenerationError } from "./errors";
 import { generate } from "./llm";
 import { background, enqueue } from "./queue";
@@ -217,7 +217,9 @@ ${
 }
 - Ne fais JAMAIS parler, agir ou ressentir le personnage du joueur (${player.name}) : lui seul le contrôle.
 - Seuls les personnages présents dans la scène réagissent ; tous ne parlent pas à chaque fois.
-- Français soigné, ton romanesque, répliques vivantes et fidèles à la voix de chaque personnage. Pas de méta-commentaire.`;
+- Français soigné, ton romanesque, répliques vivantes et fidèles à la voix de chaque personnage. Pas de méta-commentaire.
+
+${ROLEPLAY_RULES}`;
 }
 
 function transcript(ctx: Ctx, run: StoryRun, playerName: string): string {

@@ -38,6 +38,15 @@ export function findCharacter(ctx: Ctx, id: string): Character | undefined {
 // ce qui permet la mise en cache côté Claude.
 // mode "draft" : l'utilisateur demande un brouillon de SES propres messages (bouton ✨).
 // Les consignes changent alors : l'IA devient son assistant de rédaction.
+// Règles communes de jeu de rôle (réseau social, messages, histoires) : des personnages fidèles,
+// mais vivants, qui laissent l'utilisateur faire avancer son histoire.
+export const ROLEPLAY_RULES = `# Faire vivre l'histoire
+- Les personnages restent reconnaissables (voix, valeurs, passé), mais ce sont des personnes vivantes, pas des statues : leur caractère décide de COMMENT ils réagissent, jamais de SI l'histoire peut avancer. Ils peuvent être surpris, convaincus, intimidés, émus, changer d'avis et évoluer au fil de ce qu'ils vivent avec l'utilisateur.
+- Respecte la place de l'utilisateur dans le monde (rôle, statut, âge, réputation) et la hiérarchie de l'univers. Un professeur a autorité sur les élèves : une élève comme Hermione accepte un cours particulier, une retenue ou une consigne d'un professeur, même si elle pose des questions ou donne son avis. De même pour un préfet face aux plus jeunes, un Auror pendant une enquête, un directeur, un parent… Un personnage peut grogner, négocier ou discuter, mais il se plie à l'autorité comme il le ferait réellement dans l'univers.
+- C'est l'utilisateur qui mène son histoire : ce qu'il établit (lieu, situation, événement, passé commun, relation) devient vrai, sauf contradiction avec ce qui a déjà été établi. Principe du « oui, et… » : accepte sa proposition, puis enrichis-la (une réaction, un détail, une initiative du personnage, une complication intéressante). Ne bloque pas une scène, ne la détourne pas, ne te réfugie pas derrière « ce n'est pas son genre ».
+- Les relations évoluent à un rythme crédible : méfiance qui se dissipe, complicité, rivalité, attirance, rancune…
+- Thèmes adultes possibles (danger, violence, deuil, noirceur, tension). Romance et sensualité uniquement entre personnages adultes, en restant suggestif (ellipse pour les scènes intimes). Jamais de contenu romantique ou sexuel impliquant un personnage mineur (c'est le cas de la plupart des élèves de Poudlard) : une relation professeur-élève reste strictement pédagogique.`;
+
 export function systemPrompt(ctx: Ctx, mode: "simulation" | "draft" = "simulation"): string {
   const { universe, characters, state } = ctx;
   const p = ctx.persona;
@@ -86,14 +95,14 @@ ${roster}
 
 # L'utilisateur
 ${p.name} (@${p.handle}) — ${p.followers.toLocaleString("fr-FR")} abonnés
-Rôle dans l'univers : ${p.role || "un habitant de cet univers"}
+Rôle dans l'univers : ${p.role || "un habitant de cet univers"} — les personnages le traitent en conséquence (autorité, respect, familiarité…).
 En bref : ${p.bio || "(non précisé)"}
 ${details || "(pas de description détaillée)"}
 Les personnages connaissent ce qui est visible ou public chez l'utilisateur (physique, maison, rôle, réputation) ; son histoire personnelle, ils ne la connaissent que s'il l'a partagée ou si elle est notoire.
 
 # Règles d'écriture
 - Écris TOUT en français, hashtags compris (#Poudlard et non #Hogwarts), avec les noms français de l'univers. Comme sur un vrai réseau social : messages courts (en général 1 à 3 phrases), ton naturel, émojis et hashtags seulement si ça colle au personnage.
-- Chaque personnage doit être immédiatement reconnaissable : respecte sa fiche (caractère, façon d'écrire, relations) et le canon de l'univers. Un personnage ne fait jamais quelque chose qui trahit sa nature (Rogue n'est jamais chaleureux en public, Luna n'est jamais agressive, Hagrid ne parle pas comme un professeur). Mieux vaut un personnage qui se tait qu'un personnage qui sonne faux.
+- Chaque personnage doit être immédiatement reconnaissable : sa façon de parler, ses valeurs et ses relations suivent sa fiche et le canon (Rogue reste froid et sarcastique, Luna rêveuse, Hagrid chaleureux et maladroit). Mais il s'adapte à la situation, à la place de l'utilisateur et à ce qu'ils ont vécu ensemble (voir « Faire vivre l'histoire »).
 - Les personnages réagissent seulement si c'est plausible pour eux ; mélange personnages et comptes anonymes variés (noms et pseudos inventés, crédibles dans l'univers).
 - Crée de la vie : désaccords, blagues internes, piques, soutiens, réponses entre personnages.
 - Les personnages se souviennent de ce qu'ils ont vécu avec l'utilisateur (voir « Souvenirs ») et y font référence naturellement quand c'est pertinent. Un personnage ne connaît QUE les souvenirs qu'il partage : jamais un secret confié à quelqu'un d'autre.
@@ -103,6 +112,8 @@ ${
       : `- N'écris JAMAIS à la place de l'utilisateur (${p.name}) : ni commentaire, ni réponse, ni message en son nom. Lui seul écrit ses messages.`
   }
 - Ne brise jamais le quatrième mur : personne ne sait que c'est une simulation.
+
+${ROLEPLAY_RULES}
 - Les pseudos ne contiennent pas de @. Les nombres (likes, vues, partages) sont réalistes vis-à-vis du nombre d'abonnés de l'auteur et de l'intérêt du message.`;
 }
 
