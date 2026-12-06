@@ -50,7 +50,8 @@ import {
   verifyLoginCode,
 } from "./auth";
 import { createInvite, findValidInvite, isAdmin, listInvites, revokeInvite, type Invite } from "./invites";
-import { directory, getThread, hideThread, listThreads, markRead, openThread, sendMessage } from "./direct";
+import { deleteMessage, directory, getThread, hideThread, listThreads, markRead, openThread, playerSheet, sendMessage } from "./direct";
+import { directSmartReplies, directSuggest, directTimeskip } from "./direct-ai";
 import { mailConfigured } from "./mailer";
 import { assertOwner, claimOrphans, createProfile, deleteProfile, listProfiles, mutate, resetUniverse, uid, updateProfile } from "./store";
 
@@ -321,6 +322,22 @@ api.get(`${U}/direct/:tid`, h((req) => getThread(ids(req).pid, String(req.params
 api.post(`${U}/direct/:tid/messages`, h((req) => sendMessage(ids(req).pid, String(req.params.tid), req.body?.text)));
 api.post(`${U}/direct/:tid/read`, h((req) => { markRead(ids(req).pid, String(req.params.tid)); return { ok: true }; }));
 api.delete(`${U}/direct/:tid`, h((req) => { hideThread(ids(req).pid, String(req.params.tid)); return { ok: true }; }));
+api.delete(`${U}/direct/:tid/messages/:mid`, h((req) => { deleteMessage(ids(req).pid, String(req.params.tid), String(req.params.mid)); return { ok: true }; }));
+api.get(`${U}/players/:personaId`, h((req) => playerSheet(knownUniverse(req).universeId, String(req.params.personaId))));
+// IA : brouillon, réponses rapides, ellipse
+const aiRoute = (fn: (req: Request) => Promise<unknown>) => async (req: Request, res: Response) => {
+  try {
+    res.json(await fn(req));
+  } catch (e) {
+    fail(res, e);
+  }
+};
+api.post(`${U}/direct/:tid/suggest`, aiRoute(async (req) => ({ text: await directSuggest(ids(req).pid, knownUniverse(req).universeId, String(req.params.tid), str(req.body?.draft, 2000)) })));
+api.post(`${U}/direct/:tid/smart-replies`, aiRoute(async (req) => ({ replies: await directSmartReplies(ids(req).pid, knownUniverse(req).universeId, String(req.params.tid)) })));
+api.post(`${U}/direct/:tid/timeskip`, aiRoute(async (req) => {
+  const scale = ["hours", "day", "week", "month", "auto"].includes(req.body?.scale) ? req.body.scale : "auto";
+  return directTimeskip(ids(req).pid, knownUniverse(req).universeId, String(req.params.tid), scale);
+}));
 
 function snapshot(pid: string, universeId: string): StateResponse {
   const ctx = buildCtx(pid, universeId);

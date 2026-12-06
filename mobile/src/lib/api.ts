@@ -140,6 +140,11 @@ export const api = {
   directSend: (pid: string, uid: string, tid: string, text: string) => request<DirectMessage>("POST", `${U(pid, uid)}/direct/${tid}/messages`, { text }),
   directRead: (pid: string, uid: string, tid: string) => request<unknown>("POST", `${U(pid, uid)}/direct/${tid}/read`),
   directHide: (pid: string, uid: string, tid: string) => request<unknown>("DELETE", `${U(pid, uid)}/direct/${tid}`),
+  directDeleteMessage: (pid: string, uid: string, tid: string, mid: string) => request<unknown>("DELETE", `${U(pid, uid)}/direct/${tid}/messages/${mid}`),
+  directSuggest: (pid: string, uid: string, tid: string, draft: string) => request<{ text: string }>("POST", `${U(pid, uid)}/direct/${tid}/suggest`, { draft }),
+  directSmartReplies: (pid: string, uid: string, tid: string) => request<{ replies: string[] }>("POST", `${U(pid, uid)}/direct/${tid}/smart-replies`),
+  directTimeskip: (pid: string, uid: string, tid: string, scale: string) => request<DirectMessage>("POST", `${U(pid, uid)}/direct/${tid}/timeskip`, { scale }),
+  player: (pid: string, uid: string, personaId: string) => request<PublicPersona>("GET", `${U(pid, uid)}/players/${personaId}`),
   authConfig: () => request<{ inviteRequired: boolean; emailConfigured: boolean }>("GET", "/auth/config"),
   // Connexion par e-mail : code à usage unique
   requestCode: (email: string) => request<{ sent: boolean }>("POST", "/auth/request-code", { email }),

@@ -46,6 +46,8 @@ export function publicPersona(personaId: string, universeId: string): PublicPers
       description: p.description ?? "",
       role: persona.role,
       extra: persona.extra ?? {},
+      age: p.age ?? "",
+      appearance: p.appearance ?? "",
     };
   } catch {
     return { id: personaId, name: "Persona supprimée", avatar: "👻", color: "#555", handle: "", description: "", role: "", extra: {}, deleted: true };
@@ -61,7 +63,14 @@ export function directory(personaId: string, universeId: string): PublicPersona[
     .map((p) => publicPersona(p.id, universeId));
 }
 
-function findThread(personaId: string, threadId: string): DirectThread {
+// Fiche publique d'une persona de joueur (depuis l'annuaire ou une conversation).
+export function playerSheet(universeId: string, personaId: string): PublicPersona {
+  const p = getProfile(personaId);
+  if (!p.accountId) throw new GenerationError("Persona introuvable.", 404);
+  return publicPersona(personaId, universeId);
+}
+
+export function findThread(personaId: string, threadId: string): DirectThread {
   const t = threads.find((x) => x.id === threadId && x.memberIds.includes(personaId));
   if (!t) throw new GenerationError("Conversation introuvable.", 404);
   return t;
@@ -75,7 +84,7 @@ function summary(t: DirectThread, personaId: string): DirectThreadSummary {
     universeId: t.universeId,
     members: t.memberIds.filter((id) => id !== personaId).map((id) => publicPersona(id, t.universeId)),
     last: last ?? null,
-    unread: t.messages.filter((m) => m.from !== personaId && m.createdAt > lastRead).length,
+    unread: t.messages.filter((m) => m.from !== personaId && m.from !== "narrator" && m.createdAt > lastRead).length,
     updatedAt: t.updatedAt,
   };
 }
@@ -138,6 +147,28 @@ export function sendMessage(personaId: string, threadId: string, text: unknown):
   t.hiddenFor = []; // un nouveau message fait réapparaître la conversation chez tout le monde
   save();
   return m;
+}
+
+// Ellipse temporelle partagée (écrite par l'IA, visible des deux joueurs).
+export function addNarration(personaId: string, threadId: string, text: string): DirectMessage {
+  const t = findThread(personaId, threadId);
+  const createdAt = Math.max(Date.now(), (t.messages[t.messages.length - 1]?.createdAt ?? 0) + 1);
+  const m: DirectMessage = { id: uid(), from: "narrator", kind: "timeskip", text: text.slice(0, 600), createdAt };
+  t.messages.push(m);
+  t.updatedAt = createdAt;
+  t.lastReadAt[personaId] = createdAt;
+  t.hiddenFor = [];
+  save();
+  return m;
+}
+
+// Supprime un de SES messages (pour tout le monde).
+export function deleteMessage(personaId: string, threadId: string, messageId: string) {
+  const t = findThread(personaId, threadId);
+  const i = t.messages.findIndex((m) => m.id === messageId && m.from === personaId);
+  if (i < 0) throw new GenerationError("Message introuvable.", 404);
+  t.messages.splice(i, 1);
+  save();
 }
 
 export function markRead(personaId: string, threadId: string) {

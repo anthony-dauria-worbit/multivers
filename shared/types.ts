@@ -267,14 +267,17 @@ export interface PublicPersona {
   description: string;
   role: string;
   extra: Record<string, string>; // maison, statut…
+  age?: string;
+  appearance?: string; // le physique se voit : il est public
   deleted?: boolean;
 }
 
 export interface DirectMessage {
   id: string;
-  from: string; // id de la persona qui écrit
+  from: string; // id de la persona qui écrit, ou "narrator" (ellipse temporelle)
   text: string;
   createdAt: number;
+  kind?: "timeskip";
 }
 
 export interface DirectThread {

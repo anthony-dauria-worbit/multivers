@@ -35,7 +35,7 @@ export default function Directory() {
     setOpening(p.id);
     try {
       const t = await api.directOpen(profileId, universeId, p.id);
-      router.replace(`/dm/${t.id}`);
+      router.push(`/dm/${t.id}`);
     } catch (e) {
       showToast((e as Error).message);
     } finally {
@@ -59,7 +59,7 @@ export default function Directory() {
         keyboardShouldPersistTaps="handled"
         renderItem={({ item: p, index }) => (
           <FadeIn from="bottom" delay={Math.min(index, 8) * 40}>
-            <Pressable style={({ pressed }) => [s.row, pressed && { backgroundColor: "rgba(255,255,255,0.03)" }]} onPress={() => open(p)}>
+            <Pressable style={({ pressed }) => [s.row, pressed && { backgroundColor: "rgba(255,255,255,0.03)" }]} onPress={() => router.push(`/player/${p.id}`)}>
               <Avatar info={p} size={48} />
               <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={ui.name} numberOfLines={1}>
@@ -76,7 +76,9 @@ export default function Directory() {
                   </Text>
                 )}
               </View>
-              <Text style={{ color: colors.link, fontWeight: "700" }}>{opening === p.id ? "…" : "Écrire"}</Text>
+              <Pressable onPress={() => open(p)} hitSlop={10} style={s.write}>
+                <Text style={{ color: colors.onAccent, fontWeight: "800", fontSize: 13 }}>{opening === p.id ? "…" : "Écrire"}</Text>
+              </Pressable>
             </Pressable>
           </FadeIn>
         )}
@@ -95,4 +97,5 @@ export default function Directory() {
 const s = StyleSheet.create({
   row: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 14, paddingVertical: 11 },
   desc: { color: colors.textSoft, fontSize: 13.5, marginTop: 2 },
+  write: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 999, backgroundColor: colors.accent },
 });

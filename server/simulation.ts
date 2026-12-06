@@ -485,7 +485,7 @@ export function restartConversation(profileId: string, universeId: string, convI
 // ---------- Passer le temps ----------
 
 export type TimeScale = "hours" | "day" | "week" | "month" | "auto";
-const SCALE_LABEL: Record<TimeScale, string> = {
+export const SCALE_LABEL: Record<TimeScale, string> = {
   hours: "quelques heures (le soir même, ou plus tard dans la journée)",
   day: "environ une journée (le lendemain)",
   week: "environ une semaine",
